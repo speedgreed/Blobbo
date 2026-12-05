@@ -1,0 +1,210 @@
+package com.example.blobbo.blob
+
+import android.graphics.RectF
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.random.Random
+
+/** Picks idle behaviours and reacts to touch. Weighted by energy, with a memory to avoid repeats. */
+class BlobBrain(
+    private val body: BlobBody,
+    private val face: BlobFace,
+    private val d: Float
+) {
+    private enum class Act { REST, STILL, HOP, EXCITED, LEVITATE, SPIN, WIGGLE, NAP, CONFUSED, WATCH }
+
+    private var act = Act.REST
+    private var actT = 0f
+    private var actDur = 2f
+    private var phase = 0
+    private var count = 0
+    private var dir = 0f
+    private var lookT = 0f
+    private var energy = 0.7f
+    private var bounds = RectF()
+    private val recent = ArrayDeque<Act>()
+
+    fun update(dt: Float, b: RectF) {
+        bounds = b
+        if (body.held) return
+        actT += dt
+        when (act) {
+            Act.REST -> { lookAround(dt); if (actT > actDur) next() }
+            Act.STILL, Act.WIGGLE, Act.WATCH -> if (actT > actDur) next()
+            Act.CONFUSED -> { face.lookAt(sin(actT * 4f), 0f); if (actT > actDur) next() }
+            Act.HOP, Act.EXCITED -> hop()
+            Act.LEVITATE -> levitate()
+            Act.SPIN -> if (actT > 1.1f) next()
+            Act.NAP -> if (actT > actDur) wake()
+        }
+    }
+
+    // ---- touch reactions ----
+
+    fun onTouchDown() {
+        body.squash(0.12f)
+        face.show(Mood.SQUISHED, 0.3f)
+    }
+
+    fun onPress(progress: Float) {
+        body.wobble = progress
+        face.show(if (progress > 0.7f) Mood.DIZZY else Mood.SQUISHED, 0.2f)
+    }
+
+    fun onTouchEnd() { body.wobble = 0f }
+
+    fun onDragStart() {
+        begin(Act.REST)
+        face.show(Mood.SURPRISED, 0.5f)
+    }
+
+    fun onDragMove(speed: Float) {
+        body.wobble = 0.35f + 0.65f * speed
+        face.show(if (speed > 0.5f) Mood.SQUISHED else Mood.SURPRISED, 0.25f)
+    }
+
+    fun onDragEnd() {
+        body.wobble = 0f
+        face.show(Mood.SURPRISED, 0.7f)
+        begin(Act.REST)
+    }
+
+    fun onLongPressRelease() {
+        body.squash(-0.15f)
+        face.show(Mood.HAPPY, 1f)
+    }
+
+    fun onTap() {
+        if (act == Act.NAP) { wake(); return }
+        if (body.hovering) {
+            body.squash(0.1f); body.wiggle(0.8f); face.show(Mood.HAPPY, 1f)
+            return
+        }
+        face.show(Mood.SURPRISED, 0.25f)
+        if (!body.onFloor) { body.squash(0.1f); return }
+        when (Random.nextInt(5)) {
+            0 -> { begin(Act.HOP); count = 1; dir = 0f }
+            1 -> begin(Act.WIGGLE)
+            2 -> begin(Act.CONFUSED)
+            3 -> { begin(Act.EXCITED); count = 2 }
+            else -> begin(Act.SPIN)
+        }
+    }
+
+    fun onDoubleTap() {
+        if (body.hovering) { body.wiggle(1f); face.show(Mood.EXCITED, 1f) }
+        else if (body.onFloor) { begin(Act.SPIN); face.show(Mood.EXCITED, 1.2f) }
+    }
+
+    // ---- behaviour selection ----
+
+    private fun next() {
+        if (!body.onFloor) { begin(Act.REST); actDur = 0.3f; return }
+        adjustEnergy(act)
+        val e = energy
+        val base = mapOf(
+            Act.REST to 3f, Act.STILL to 1f, Act.HOP to 2f * (0.5f + e),
+            Act.EXCITED to 0.8f * e, Act.LEVITATE to 1.4f * (0.4f + e),
+            Act.SPIN to 0.7f * (0.5f + e), Act.WIGGLE to 1f,
+            Act.NAP to (1.2f - e) * 2.2f, Act.CONFUSED to 0.6f, Act.WATCH to 1.2f
+        )
+        val weights = base.mapValues { (a, w) -> w * 0.3f.pow(recent.count { it == a }) }
+        var r = Random.nextFloat() * weights.values.sum()
+        var pick = Act.REST
+        for ((a, w) in weights) {
+            r -= w
+            if (r <= 0f) { pick = a; break }
+        }
+        recent.addLast(pick)
+        if (recent.size > 3) recent.removeFirst()
+        begin(pick)
+    }
+
+    private fun adjustEnergy(done: Act) {
+        energy = when (done) {
+            Act.HOP, Act.EXCITED, Act.SPIN, Act.LEVITATE -> energy - 0.06f
+            Act.REST, Act.STILL, Act.WATCH -> energy + 0.02f
+            else -> energy
+        }.coerceIn(0.1f, 1f)
+    }
+
+    private fun begin(a: Act) {
+        act = a; actT = 0f; phase = 0; count = 0
+        face.base = if (a == Act.NAP) Mood.SLEEPY else Mood.NEUTRAL
+        body.breath = if (a == Act.NAP) 2.5f else 1f
+        val rnd = Random.nextFloat()
+        when (a) {
+            Act.REST -> actDur = 1.5f + rnd * 2.5f
+            Act.STILL -> actDur = 2f + rnd * 3f
+            Act.HOP -> {
+                count = 1 + Random.nextInt(3)
+                dir = listOf(-1f, 0f, 1f).random()
+                face.show(Mood.HAPPY, 0.8f)
+            }
+            Act.EXCITED -> { count = 3 + Random.nextInt(3); dir = 0f; face.show(Mood.EXCITED, 2.5f) }
+            Act.LEVITATE -> {
+                val w = bounds.right - bounds.left
+                val h = bounds.bottom - bounds.top
+                body.hover(bounds.left + w * (0.1f + Random.nextFloat() * 0.8f),
+                    bounds.top + h * (0.25f + Random.nextFloat() * 0.45f))
+                actDur = 6f + rnd * 6f
+                face.show(Mood.HAPPY, 1.2f)
+            }
+            Act.SPIN -> { body.hop(380f * d, 0f); body.spin(); face.show(Mood.HAPPY, 1.2f) }
+            Act.WIGGLE -> { actDur = 1.4f; body.wiggle(1.4f); face.show(Mood.HAPPY, 1.4f) }
+            Act.NAP -> actDur = 6f + rnd * 4f
+            Act.CONFUSED -> { actDur = 2.6f; body.wiggle(0.5f); face.show(Mood.CONFUSED, 2.6f) }
+            Act.WATCH -> {
+                actDur = 3f + rnd * 2f
+                face.lookAt(Random.nextFloat() * 2f - 1f, (Random.nextFloat() * 2f - 1f) * 0.6f)
+            }
+        }
+    }
+
+    private fun wake() {
+        body.squash(-0.28f)
+        energy = 0.9f
+        begin(Act.STILL)
+        actDur = 0.8f
+        face.show(Mood.SURPRISED, 0.7f)
+    }
+
+    private fun lookAround(dt: Float) {
+        lookT -= dt
+        if (lookT <= 0f) {
+            lookT = 0.8f + Random.nextFloat() * 2f
+            face.lookAt(Random.nextFloat() * 2f - 1f, (Random.nextFloat() * 2f - 1f) * 0.5f)
+        }
+    }
+
+    /** phase 0: crouch, 1: wait for the crouch to read, 2: airborne until landed. */
+    private fun hop() {
+        val fast = act == Act.EXCITED
+        when (phase) {
+            0 -> { body.squash(if (fast) 0.12f else 0.18f); phase = 1; actT = 0f }
+            1 -> if (actT > (if (fast) 0.1f else 0.18f)) {
+                val up = (if (fast) 430f else 520f + Random.nextFloat() * 180f) * d
+                if (dir > 0f && body.x > bounds.right - 40f * d) dir = -1f
+                if (dir < 0f && body.x < bounds.left + 40f * d) dir = 1f
+                body.hop(up, dir * (150f + Random.nextFloat() * 170f) * d)
+                phase = 2; actT = 0f
+            }
+            2 -> if (actT > 0.3f && body.onFloor) {
+                count--
+                if (count > 0) phase = 0 else next()
+            }
+        }
+    }
+
+    private fun levitate() {
+        if (phase == 0) {
+            if (count == 0 && actT > actDur * 0.4f) {
+                count = 1
+                if (Random.nextBoolean()) body.spin() else body.wiggle(1f)
+            }
+            if (actT > actDur) { body.endHover(); phase = 1 }
+        } else if (body.onFloor) {
+            next()
+        }
+    }
+}
