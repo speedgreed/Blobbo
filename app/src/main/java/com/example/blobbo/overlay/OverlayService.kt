@@ -9,7 +9,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.RectF
@@ -17,6 +19,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.WindowManager
@@ -24,8 +27,9 @@ import com.example.blobbo.blob.BlobDims
 import com.example.blobbo.blob.BlobHost
 import com.example.blobbo.blob.BlobView
 import com.example.blobbo.data.Prefs
+import com.example.blobbo.sensors.MotionSensor
 
-/** Owns the overlay window and the frame loop. All simulation lives in the blob package. */
+/** Owns the overlay window, the frame loop and the sensor lifecycle. Simulation lives in the blob package. */
 class OverlayService : Service(), BlobHost {
 
     companion object {
@@ -37,9 +41,15 @@ class OverlayService : Service(), BlobHost {
     private lateinit var wm: WindowManager
     private lateinit var dims: BlobDims
     private lateinit var prefs: Prefs
+    private var sensor: MotionSensor? = null
     private var view: BlobView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var active = false
+
+    // Held in a field because SharedPreferences only keeps a weak reference to listeners.
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        applySettings(key)
+    }
 
     private val frame = object : Choreographer.FrameCallback {
         private var last = 0L
@@ -55,8 +65,7 @@ class OverlayService : Service(), BlobHost {
                 // Resting Blobbo only needs ~30fps (breathing, blinking).
                 val calm = view?.isCalm() == true
                 if (!calm || acc >= 0.031f) {
-                    val dt = acc.coerceAtMost(0.05f)
-                    view?.tick(dt)
+                    view?.tick(acc.coerceAtMost(0.05f))
                     saveT += acc
                     acc = 0f
                     if (saveT > 3f) { saveT = 0f; savePosition() }
@@ -80,8 +89,21 @@ class OverlayService : Service(), BlobHost {
             stopSelf()
             return START_NOT_STICKY
         }
-        startInForeground()
-        if (view == null) spawn()
+        // After a system restart Android may refuse a background foreground-start; give up cleanly.
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            startInForeground()
+        } catch (e: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (view == null && !spawn()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
@@ -116,7 +138,7 @@ class OverlayService : Service(), BlobHost {
         }
     }
 
-    private fun spawn() {
+    private fun spawn(): Boolean {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = Prefs(this)
         dims = BlobDims(resources.displayMetrics.density)
@@ -142,9 +164,14 @@ class OverlayService : Service(), BlobHost {
 
         val v = BlobView(this, this, dims)
         v.spawn(x, y)
+        try {
+            wm.addView(v, params)
+        } catch (e: Exception) {
+            return false
+        }
         lp = params
         view = v
-        wm.addView(v, params)
+        sensor = MotionSensor(this, v.motion)
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -155,7 +182,10 @@ class OverlayService : Service(), BlobHost {
         } else {
             registerReceiver(screenReceiver, filter)
         }
+        prefs.register(prefListener)
+        applySettings(null)
         setActive(getSystemService(PowerManager::class.java).isInteractive)
+        return true
     }
 
     private fun setActive(on: Boolean) {
@@ -164,6 +194,21 @@ class OverlayService : Service(), BlobHost {
         frame.reset()
         val choreographer = Choreographer.getInstance()
         if (on) choreographer.postFrameCallback(frame) else choreographer.removeFrameCallback(frame)
+        syncSensor()
+    }
+
+    /** Sensors run only while the screen is on and motion physics is enabled. */
+    private fun syncSensor() {
+        val s = sensor ?: return
+        if (active && prefs.motionEnabled()) s.start() else s.stop()
+    }
+
+    private fun applySettings(key: String?) {
+        val v = view ?: return
+        sensor?.sensitivity = prefs.sensitivity()
+        v.setActivity(prefs.activity())
+        syncSensor()
+        if (key == Prefs.KEY_RESET) v.goHome()
     }
 
     private fun savePosition() {
@@ -172,7 +217,15 @@ class OverlayService : Service(), BlobHost {
         val w = b.right - b.left
         val h = b.bottom - b.top
         if (w <= 0f || h <= 0f) return
-        prefs.savePosition(((v.body.x - b.left) / w).coerceIn(0f, 1f), ((v.body.y - b.top) / h).coerceIn(0f, 1f))
+        prefs.savePosition(
+            ((v.body.x - b.left) / w).coerceIn(0f, 1f),
+            ((v.body.y - b.top) / h).coerceIn(0f, 1f)
+        )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        sensor?.updateRotation()
     }
 
     // ---- BlobHost ----
@@ -219,7 +272,9 @@ class OverlayService : Service(), BlobHost {
     override fun onDestroy() {
         if (view != null) {
             savePosition()
+            prefs.unregister(prefListener)
             setActive(false)
+            sensor?.stop()
             try { unregisterReceiver(screenReceiver) } catch (e: Exception) { }
             try { wm.removeView(view) } catch (e: Exception) { }
             view = null

@@ -9,10 +9,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.blobbo.overlay.OverlayService
+import com.example.blobbo.ui.Styles
 
 class MainActivity : Activity() {
 
@@ -20,37 +20,26 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val pad = Styles.dp(this, 24f)
 
-        val pad = (24 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            setBackgroundColor(Styles.bg)
             setPadding(pad, pad, pad, pad)
         }
 
-        val title = TextView(this).apply {
-            text = "Blobbo"
-            textSize = 34f
-            gravity = Gravity.CENTER
-        }
-        status = TextView(this).apply {
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setPadding(0, pad / 2, 0, pad)
-        }
-        val wake = Button(this).apply {
-            text = "Wake up Blobbo"
-            setOnClickListener { wakeUp() }
-        }
-        val bed = Button(this).apply {
-            text = "Send Blobbo to bed"
-            setOnClickListener { stopService(Intent(this@MainActivity, OverlayService::class.java)) }
-        }
-
-        root.addView(title)
+        root.addView(Styles.label(this, "Blobbo", 38f, bold = true).apply { gravity = Gravity.CENTER })
+        status = Styles.label(this, "", 15f, color = Styles.soft).apply { gravity = Gravity.CENTER }
         root.addView(status)
-        root.addView(wake)
-        root.addView(bed)
+
+        root.addView(Styles.pill(this, "Wake up Blobbo") { wakeUp() })
+        root.addView(Styles.pill(this, "Send Blobbo to bed") {
+            stopService(Intent(this, OverlayService::class.java))
+        })
+        root.addView(Styles.pill(this, "Settings") {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        })
         setContentView(root)
 
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -63,9 +52,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         status.text = if (Settings.canDrawOverlays(this)) {
-            "Overlay permission granted. Blobbo is ready to roam over your apps."
+            "Ready. Blobbo can float over your apps."
         } else {
-            "Blobbo needs permission to display over other apps. Tap the button and flip the switch."
+            "Blobbo needs permission to display over other apps. Tap Wake up and flip the switch."
         }
     }
 
@@ -77,6 +66,6 @@ class MainActivity : Activity() {
             return
         }
         startForegroundService(Intent(this, OverlayService::class.java))
-        moveTaskToBack(true) // go home so you can see Blobbo right away
+        moveTaskToBack(true)
     }
 }

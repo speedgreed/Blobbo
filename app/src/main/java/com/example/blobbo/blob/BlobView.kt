@@ -29,6 +29,9 @@ class BlobView(
     private val brain = BlobBrain(body, face, dims.d)
     private val renderer = BlobRenderer(dims)
 
+    /** Written by the service's motion sensor; read by the physics each tick. */
+    val motion = MotionState()
+
     /** Hook for the radial menu (a later stage). */
     var onDoubleTap: (() -> Unit)? = null
 
@@ -50,6 +53,16 @@ class BlobView(
 
     fun isCalm() = body.isSettled() && !pressing
 
+    fun setActivity(level: Float) {
+        brain.activity = level
+    }
+
+    fun goHome() {
+        val b = host.bounds()
+        body.teleport(b.right, b.bottom)
+        brain.reset()
+    }
+
     fun tick(dt: Float) {
         val b: RectF = host.bounds()
         if (pressing && !dragging) {
@@ -59,7 +72,7 @@ class BlobView(
         if (dragging) brain.onDragMove(body.speed01())
 
         brain.update(dt, b)
-        body.step(dt, b)
+        body.step(dt, b, motion)
         face.update(dt)
         host.place(body.x, body.y)
         invalidate()

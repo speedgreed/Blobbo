@@ -22,11 +22,28 @@ class BlobBrain(
     private var lookT = 0f
     private var energy = 0.7f
     private var bounds = RectF()
+    private var wasShaking = false
     private val recent = ArrayDeque<Act>()
+
+    /** Higher = fewer long rests and more movement (from settings). */
+    var activity = 1f
 
     fun update(dt: Float, b: RectF) {
         bounds = b
         if (body.held) return
+
+        val shaking = body.shaking
+        if (shaking) face.show(if (body.shakeLevel > 0.6f) Mood.DIZZY else Mood.SURPRISED, 0.4f)
+        else if (wasShaking) face.show(Mood.DIZZY, 1.6f)
+        wasShaking = shaking
+
+        // Sideways/upside-down phone or shaking: no scripted behaviour, just look around.
+        if (!body.gravityDown || shaking) {
+            if (body.hovering) body.endHover()
+            if (act != Act.REST) begin(Act.REST)
+            lookAround(dt)
+            return
+        }
         actT += dt
         when (act) {
             Act.REST -> { lookAround(dt); if (actT > actDur) next() }
@@ -69,6 +86,11 @@ class BlobBrain(
         begin(Act.REST)
     }
 
+    fun reset() {
+        begin(Act.REST)
+        face.show(Mood.HAPPY, 1f)
+    }
+
     fun onLongPressRelease() {
         body.squash(-0.15f)
         face.show(Mood.HAPPY, 1f)
@@ -103,7 +125,7 @@ class BlobBrain(
         adjustEnergy(act)
         val e = energy
         val base = mapOf(
-            Act.REST to 3f, Act.STILL to 1f, Act.HOP to 2f * (0.5f + e),
+            Act.REST to 3f / activity, Act.STILL to 1f / activity, Act.HOP to 2f * (0.5f + e),
             Act.EXCITED to 0.8f * e, Act.LEVITATE to 1.4f * (0.4f + e),
             Act.SPIN to 0.7f * (0.5f + e), Act.WIGGLE to 1f,
             Act.NAP to (1.2f - e) * 2.2f, Act.CONFUSED to 0.6f, Act.WATCH to 1.2f
@@ -134,8 +156,8 @@ class BlobBrain(
         body.breath = if (a == Act.NAP) 2.5f else 1f
         val rnd = Random.nextFloat()
         when (a) {
-            Act.REST -> actDur = 1.5f + rnd * 2.5f
-            Act.STILL -> actDur = 2f + rnd * 3f
+            Act.REST -> actDur = (1.5f + rnd * 2.5f) / activity
+            Act.STILL -> actDur = (2f + rnd * 3f) / activity
             Act.HOP -> {
                 count = 1 + Random.nextInt(3)
                 dir = listOf(-1f, 0f, 1f).random()

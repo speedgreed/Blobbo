@@ -24,6 +24,11 @@ class BlobBody(private val d: Float) {
         private set
     var onFloor = false
         private set
+    /** True while the phone is roughly upright, i.e. the bottom edge is a floor. */
+    var gravityDown = true
+        private set
+    var shakeLevel = 0f
+        private set
     /** 0 on the floor .. 1 at the top; drives the shadow. */
     var height = 0f
         private set
@@ -34,6 +39,8 @@ class BlobBody(private val d: Float) {
     var wiggleT = 0f
         private set
 
+    val shaking: Boolean get() = shakeLevel > 0.15f
+
     private var a = 0f
     private var av = 0f
     private var stretch = 0f
@@ -41,6 +48,7 @@ class BlobBody(private val d: Float) {
     private var rotV = 0f
     private var spinT = -1f
     private var spinDir = 1f
+    private var spinCool = 0f
     private var hx = 0f
     private var hy = 0f
     private var sx = 0f
@@ -56,18 +64,27 @@ class BlobBody(private val d: Float) {
     val scaleY: Float get() = 1f - deform() * 0.9f
     val angle: Float get() = rot + spinAngle()
 
+    private fun wob() = max(wobble, shakeLevel * 0.9f)
+
     private fun deform() =
-        a + stretch + sin(time * 2.1f) * 0.012f * breath + sin(time * 19f) * 0.05f * wobble
+        a + stretch + sin(time * 2.1f) * 0.012f * breath + sin(time * 19f) * 0.05f * wob()
 
     private fun spinAngle(): Float {
         if (spinT < 0f) return 0f
         return 360f * spinDir * (spinT * spinT * (3f - 2f * spinT))
     }
 
-    fun step(dt: Float, b: RectF) {
+    // Small tilts and hand jitter are ignored so he doesn't drift while the phone is held still.
+    private fun dead(v: Float) = if (abs(v) < 0.07f) 0f else v
+    private fun soft(v: Float) = if (v > 1.5f) v - 1.5f else if (v < -1.5f) v + 1.5f else 0f
+    private fun push(acc: Float) = (soft(acc) * 265f * d).coerceIn(-6000f * d, 6000f * d)
+
+    fun step(dt: Float, b: RectF, m: MotionState) {
         if (dt <= 0f) return
         time += dt
         onFloor = false
+        shakeLevel = m.shake
+        gravityDown = m.gy > 0.6f
 
         if (held) {
             val k = min(1f, dt * 14f)
@@ -76,13 +93,27 @@ class BlobBody(private val d: Float) {
             lastX = x
             lastY = y
         } else {
+            val gxe = dead(m.gx)
+            val gye = dead(m.gy)
             if (hovering) {
-                vx += ((hx - x) * 14f - vx * 6.5f) * dt
+                vx += ((hx - x) * 14f - vx * 6.5f + gxe * 400f * d) * dt
                 vy += ((hy - y) * 14f - vy * 6.5f) * dt
             } else {
-                vy += gravity * dt
+                vx += gxe * gravity * dt
+                vy += gye * gravity * dt
                 vx -= vx * 0.35f * dt
             }
+            // Phone acceleration pushes him the opposite way, and tumbles him.
+            vx += push(m.ax) * dt
+            vy += push(m.ay) * dt
+            rotV += soft(m.ax) * 250f * dt
+
+            spinCool -= dt
+            if (shakeLevel > 0.55f && spinCool <= 0f && spinT < 0f) {
+                spin()
+                spinCool = 1.3f
+            }
+
             x += vx * dt
             y += vy * dt
             collide(b, dt)
@@ -97,22 +128,31 @@ class BlobBody(private val d: Float) {
     private fun collide(b: RectF, dt: Float) {
         if (x < b.left) {
             x = b.left
-            if (vx < 0f) { impact(-vx, true); vx = -vx * restitution }
+            if (vx < 0f) vx = bounce(-vx, true)
         } else if (x > b.right) {
             x = b.right
-            if (vx > 0f) { impact(vx, true); vx = -vx * restitution }
+            if (vx > 0f) vx = -bounce(vx, true)
         }
         if (y < b.top) {
             y = b.top
-            if (vy < 0f) { impact(-vy, false); vy = -vy * restitution }
-        } else if (y >= b.bottom) {
+            if (vy < 0f) vy = bounce(-vy, false)
+        } else if (y > b.bottom) {
             y = b.bottom
-            if (vy > minBounce) { impact(vy, false); vy = -vy * restitution } else vy = 0f
+            if (vy > 0f) vy = -bounce(vy, false)
         }
-        if (y >= b.bottom - 1f && !hovering) {
-            vx -= vx * min(1f, 6f * dt)
-            onFloor = vy >= 0f
-        }
+
+        val fk = min(1f, 6f * dt)
+        val onBottom = y >= b.bottom - 1f
+        if (onBottom || y <= b.top + 1f) vx -= vx * fk
+        if (x <= b.left + 1f || x >= b.right - 1f) vy -= vy * fk
+        onFloor = !hovering && onBottom && vy >= 0f
+    }
+
+    /** Returns the rebound speed (positive); slow hits just stop so he doesn't jitter against a wall. */
+    private fun bounce(speed: Float, horizontal: Boolean): Float {
+        if (speed <= minBounce) return 0f
+        impact(speed, horizontal)
+        return speed * restitution
     }
 
     /** Squash along the hit axis; the spring then overshoots back. */
@@ -132,7 +172,7 @@ class BlobBody(private val d: Float) {
         // Lean with motion; while dragged, trail behind the finger instead.
         val lean = (if (held) -1f else 1f) * (sx / (1100f * d)).coerceIn(-1f, 1f) * 14f
         val shake = if (wiggleT > 0f) sin(time * 22f) * 9f * min(1f, wiggleT * 3f) else 0f
-        val target = lean + shake + sin(time * 17f) * 8f * wobble
+        val target = lean + shake + sin(time * 17f) * 8f * wob()
         rotV += ((target - rot) * 90f - rotV * 11f) * dt
         rot += rotV * dt
 
@@ -145,7 +185,7 @@ class BlobBody(private val d: Float) {
 
     fun isSettled() = !held && !hovering && onFloor && abs(vx) < 8f * d &&
         abs(a) < 0.02f && abs(av) < 0.3f && wiggleT <= 0f && spinT < 0f &&
-        abs(rot) < 1.5f && wobble == 0f
+        abs(rot) < 1.5f && wobble == 0f && shakeLevel < 0.05f
 
     fun speed01(): Float = min(1f, abs(sx) / (1500f * d) + abs(sy) / (1500f * d))
 
@@ -161,6 +201,12 @@ class BlobBody(private val d: Float) {
         val cap = 4000f * d
         vx = (ivx * 0.8f).coerceIn(-cap, cap)
         vy = (ivy * 0.8f).coerceIn(-cap, cap)
+    }
+
+    fun teleport(nx: Float, ny: Float) {
+        x = nx; y = ny
+        vx = 0f; vy = 0f
+        hovering = false
     }
 
     fun hover(tx: Float, ty: Float) { hx = tx; hy = ty; hovering = true }
