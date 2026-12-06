@@ -26,7 +26,10 @@ class BlobView(
 
     val body = BlobBody(dims.d)
     private val face = BlobFace()
-    private val brain = BlobBrain(body, face, dims.d)
+
+    /** Headphones, sunglasses and jetpack state; written by the gear monitor and the brain. */
+    val gear = BlobGear()
+    private val brain = BlobBrain(body, face, gear, dims.d)
     private val renderer = BlobRenderer(dims)
 
     /** Written by the service's motion sensor; read by the physics each tick. */
@@ -71,21 +74,30 @@ class BlobView(
         }
         if (dragging) brain.onDragMove(body.speed01())
 
+        gear.update(dt)
+        body.jetActive = gear.jetAmt > 0.3f
         brain.update(dt, b)
         body.step(dt, b, motion)
         face.update(dt)
+        renderer.update(dt, body, gear)
         host.place(body.x, body.y)
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
-        renderer.draw(canvas, body, face)
+        renderer.draw(canvas, body, face, gear)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
+            // Best effort: Android may not deliver touches that land in other apps.
+            MotionEvent.ACTION_OUTSIDE -> {
+                gear.onTap()
+                return false
+            }
             MotionEvent.ACTION_DOWN -> {
                 if (!renderer.hit(e.x, e.y)) return false
+                gear.onTap()
                 tracker = VelocityTracker.obtain().also { it.addMovement(e) }
                 downRawX = e.rawX; downRawY = e.rawY
                 downBodyX = body.x; downBodyY = body.y

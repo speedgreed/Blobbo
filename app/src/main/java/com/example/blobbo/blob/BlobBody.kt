@@ -2,6 +2,7 @@ package com.example.blobbo.blob
 
 import android.graphics.RectF
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -34,10 +35,18 @@ class BlobBody(private val d: Float) {
         private set
     var time = 0f
         private set
+    /** 0..1 smoothed acceleration; drives jetpack flames. */
+    var thrust = 0f
+        private set
     var wobble = 0f
     var breath = 1f
     var wiggleT = 0f
         private set
+
+    /** Set by the view while the jetpack is on: lean/stretch follow acceleration instead of velocity. */
+    var jetActive = false
+    /** Extra head tilt for confident poses, in degrees. */
+    var poseTilt = 0f
 
     val shaking: Boolean get() = shakeLevel > 0.15f
 
@@ -51,10 +60,15 @@ class BlobBody(private val d: Float) {
     private var spinCool = 0f
     private var hx = 0f
     private var hy = 0f
+    private var hoverCap = 600f * d
     private var sx = 0f
     private var sy = 0f
     private var lastX = 0f
     private var lastY = 0f
+    private var pvx = 0f
+    private var pvy = 0f
+    private var accX = 0f
+    private var accY = 0f
 
     private val gravity = 2600f * d
     private val restitution = 0.5f
@@ -92,21 +106,37 @@ class BlobBody(private val d: Float) {
             sy += ((y - lastY) / dt - sy) * k
             lastX = x
             lastY = y
+            accX = 0f
+            accY = 0f
         } else {
             val gxe = dead(m.gx)
             val gye = dead(m.gy)
+            var gAx = 0f
+            var gAy = 0f
             if (hovering) {
                 vx += ((hx - x) * 14f - vx * 6.5f + gxe * 400f * d) * dt
                 vy += ((hy - y) * 14f - vy * 6.5f) * dt
+                val sp = hypot(vx, vy)
+                if (sp > hoverCap) {
+                    vx *= hoverCap / sp
+                    vy *= hoverCap / sp
+                }
             } else {
-                vx += gxe * gravity * dt
-                vy += gye * gravity * dt
+                gAx = gxe * gravity
+                gAy = gye * gravity
+                vx += gAx * dt
+                vy += gAy * dt
                 vx -= vx * 0.35f * dt
             }
             // Phone acceleration pushes him the opposite way, and tumbles him.
             vx += push(m.ax) * dt
             vy += push(m.ay) * dt
             rotV += soft(m.ax) * 250f * dt
+
+            // Acceleration without gravity or wall hits: this is what the jetpack "feels".
+            val ka = min(1f, dt * 15f)
+            accX += ((vx - pvx) / dt - gAx - accX) * ka
+            accY += ((vy - pvy) / dt - gAy - accY) * ka
 
             spinCool -= dt
             if (shakeLevel > 0.55f && spinCool <= 0f && spinT < 0f) {
@@ -119,7 +149,12 @@ class BlobBody(private val d: Float) {
             collide(b, dt)
             sx = vx
             sy = vy
+            pvx = vx
+            pvy = vy
         }
+
+        val tt = min(1f, hypot(accX, accY) / (5000f * d))
+        thrust += (tt - thrust) * min(1f, dt * (if (tt > thrust) 20f else 6f))
 
         height = ((b.bottom - y) / max(1f, b.bottom - b.top)).coerceIn(0f, 1f)
         animate(dt)
@@ -165,14 +200,23 @@ class BlobBody(private val d: Float) {
         av += (-300f * a - 13f * av) * dt
         a += av * dt
 
-        val tgt = if (abs(sy) > abs(sx)) -min(1f, abs(sy) / (1500f * d)) * 0.14f
+        var tgt = if (abs(sy) > abs(sx)) -min(1f, abs(sy) / (1500f * d)) * 0.14f
         else min(1f, abs(sx) / (1500f * d)) * 0.08f
+        // Lean with motion; while dragged, trail behind the finger instead.
+        var lean = (if (held) -1f else 1f) * (sx / (1100f * d)).coerceIn(-1f, 1f) * 14f
+
+        if (jetActive) {
+            // Stretch along the thrust axis while accelerating, squash while braking, tilt into the push.
+            val accN = min(1f, hypot(accX, accY) / (5000f * d))
+            val braking = accX * sx + accY * sy < 0f
+            val axis = if (abs(accY) > abs(accX)) -1f else 1f
+            tgt = axis * accN * (if (braking) -0.09f else 0.12f)
+            lean += (accX / (5000f * d)).coerceIn(-1f, 1f) * 18f
+        }
         stretch += (tgt - stretch) * min(1f, dt * 12f)
 
-        // Lean with motion; while dragged, trail behind the finger instead.
-        val lean = (if (held) -1f else 1f) * (sx / (1100f * d)).coerceIn(-1f, 1f) * 14f
         val shake = if (wiggleT > 0f) sin(time * 22f) * 9f * min(1f, wiggleT * 3f) else 0f
-        val target = lean + shake + sin(time * 17f) * 8f * wob()
+        val target = lean + shake + poseTilt + sin(time * 17f) * 8f * wob()
         rotV += ((target - rot) * 90f - rotV * 11f) * dt
         rot += rotV * dt
 
@@ -185,7 +229,7 @@ class BlobBody(private val d: Float) {
 
     fun isSettled() = !held && !hovering && onFloor && abs(vx) < 8f * d &&
         abs(a) < 0.02f && abs(av) < 0.3f && wiggleT <= 0f && spinT < 0f &&
-        abs(rot) < 1.5f && wobble == 0f && shakeLevel < 0.05f
+        abs(rot - poseTilt) < 1.5f && wobble == 0f && shakeLevel < 0.05f && thrust < 0.02f
 
     fun speed01(): Float = min(1f, abs(sx) / (1500f * d) + abs(sy) / (1500f * d))
 
@@ -201,15 +245,21 @@ class BlobBody(private val d: Float) {
         val cap = 4000f * d
         vx = (ivx * 0.8f).coerceIn(-cap, cap)
         vy = (ivy * 0.8f).coerceIn(-cap, cap)
+        pvx = vx; pvy = vy
     }
 
     fun teleport(nx: Float, ny: Float) {
         x = nx; y = ny
-        vx = 0f; vy = 0f
+        vx = 0f; vy = 0f; pvx = 0f; pvy = 0f
         hovering = false
     }
 
-    fun hover(tx: Float, ty: Float) { hx = tx; hy = ty; hovering = true }
+    fun hover(tx: Float, ty: Float, maxSpeed: Float = 600f * d) {
+        hx = tx; hy = ty
+        hoverCap = maxSpeed
+        hovering = true
+    }
+
     fun endHover() { hovering = false }
     fun hop(up: Float, side: Float) { vy = -up; vx = side }
     fun squash(amt: Float) { a += amt }

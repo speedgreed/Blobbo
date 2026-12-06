@@ -1,8 +1,11 @@
 package com.example.blobbo
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.LinearLayout
@@ -17,6 +20,7 @@ class SettingsActivity : Activity() {
 
     private lateinit var prefs: Prefs
     private lateinit var overlayStatus: android.widget.TextView
+    private lateinit var btStatus: android.widget.TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +43,40 @@ class SettingsActivity : Activity() {
         }
         column.addView(motion)
         column.addView(Styles.label(this, "Tilt the phone and he slides, shake it and he tumbles.", 13f, color = Styles.soft))
+
+        column.addView(Styles.label(this, "", 4f))
+        column.addView(Switch(this).apply {
+            text = "Accessories"
+            textSize = 16f
+            setTextColor(Styles.ink)
+            isChecked = prefs.accessoriesEnabled()
+            setOnCheckedChangeListener { _, on -> prefs.setAccessoriesEnabled(on) }
+        })
+        column.addView(
+            Styles.label(
+                this,
+                "Headphones when your volume is above 50% or headphones are connected. " +
+                    "Sunglasses sometimes when the screen is bright or you tap a lot. " +
+                    "A jetpack for the occasional flight.",
+                13f, color = Styles.soft
+            )
+        )
+        column.addView(Styles.label(this, "Bluetooth headphones (optional)", 14f, bold = true))
+        btStatus = Styles.label(this, "", 13f, color = Styles.soft)
+        column.addView(btStatus)
+        column.addView(
+            Styles.label(
+                this,
+                "Android only lets Blobbo tell headphones from a car stereo or speaker if you " +
+                    "allow Bluetooth access. Skip it and he will only notice wired headphones and your volume level.",
+                13f, color = Styles.soft
+            )
+        )
+        if (Build.VERSION.SDK_INT >= 31) {
+            column.addView(Styles.pill(this, "Allow Bluetooth detection") {
+                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 3)
+            })
+        }
 
         column.addView(Styles.label(this, "Shake sensitivity", 16f, bold = true))
         column.addView(slider(prefs.shakeLevel()) { prefs.setShakeLevel(it) })
@@ -71,6 +109,12 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        btStatus.text = when {
+            Build.VERSION.SDK_INT < 31 -> "Handled automatically on this Android version."
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED ->
+                "Allowed. Blobbo can recognise Bluetooth headphones."
+            else -> "Not allowed (optional)."
+        }
         overlayStatus.text = if (Settings.canDrawOverlays(this)) {
             "Display over other apps: allowed (needed so Blobbo can float above your apps)"
         } else {

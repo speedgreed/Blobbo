@@ -27,6 +27,7 @@ import com.example.blobbo.blob.BlobDims
 import com.example.blobbo.blob.BlobHost
 import com.example.blobbo.blob.BlobView
 import com.example.blobbo.data.Prefs
+import com.example.blobbo.sensors.GearMonitor
 import com.example.blobbo.sensors.MotionSensor
 
 /** Owns the overlay window, the frame loop and the sensor lifecycle. Simulation lives in the blob package. */
@@ -42,6 +43,7 @@ class OverlayService : Service(), BlobHost {
     private lateinit var dims: BlobDims
     private lateinit var prefs: Prefs
     private var sensor: MotionSensor? = null
+    private var gearMonitor: GearMonitor? = null
     private var view: BlobView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var active = false
@@ -150,7 +152,8 @@ class OverlayService : Service(), BlobHost {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START }
 
@@ -172,6 +175,7 @@ class OverlayService : Service(), BlobHost {
         lp = params
         view = v
         sensor = MotionSensor(this, v.motion)
+        gearMonitor = GearMonitor(this, v.gear)
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -197,16 +201,17 @@ class OverlayService : Service(), BlobHost {
         syncSensor()
     }
 
-    /** Sensors run only while the screen is on and motion physics is enabled. */
+    /** Sensors and the gear monitor run only while the screen is on and their setting is enabled. */
     private fun syncSensor() {
-        val s = sensor ?: return
-        if (active && prefs.motionEnabled()) s.start() else s.stop()
+        sensor?.let { if (active && prefs.motionEnabled()) it.start() else it.stop() }
+        gearMonitor?.let { if (active && prefs.accessoriesEnabled()) it.start() else it.stop() }
     }
 
     private fun applySettings(key: String?) {
         val v = view ?: return
         sensor?.sensitivity = prefs.sensitivity()
         v.setActivity(prefs.activity())
+        v.gear.enabled = prefs.accessoriesEnabled()
         syncSensor()
         if (key == Prefs.KEY_RESET) v.goHome()
     }
@@ -275,6 +280,7 @@ class OverlayService : Service(), BlobHost {
             prefs.unregister(prefListener)
             setActive(false)
             sensor?.stop()
+            gearMonitor?.stop()
             try { unregisterReceiver(screenReceiver) } catch (e: Exception) { }
             try { wm.removeView(view) } catch (e: Exception) { }
             view = null

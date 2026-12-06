@@ -11,8 +11,9 @@ import android.graphics.Typeface
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
 
-/** Draws Blobbo entirely in code. The body is drawn around the origin so deformation stays simple. */
+/** Draws Blobbo and his gear entirely in code. The body is drawn around the origin so deformation stays simple. */
 class BlobRenderer(private val dims: BlobDims) {
     private val d = dims.d
     private val r = dims.r
@@ -21,7 +22,15 @@ class BlobRenderer(private val dims: BlobDims) {
     private val pink = Color.parseColor("#FF8FA8")
 
     private val rect = RectF()
+    private val layer = RectF(-1.6f * r, -1.7f * ry, 1.6f * r, 1.9f * ry)
     private val path = Path()
+
+    private class Puff(var x: Float, var y: Float, var vx: Float, var vy: Float, val life: Float) {
+        var age = 0f
+    }
+
+    private val puffs = ArrayList<Puff>()
+    private var emitT = 0f
 
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = RadialGradient(
@@ -49,8 +58,48 @@ class BlobRenderer(private val dims: BlobDims) {
         color = ink
     }
 
-    fun draw(c: Canvas, body: BlobBody, face: BlobFace) {
+    /** Smoke particles live in screen space so the trail stays behind when the window moves. */
+    fun update(dt: Float, body: BlobBody, gear: BlobGear) {
+        if (gear.jetAmt > 0.3f) {
+            emitT += dt * (18f + 40f * flame(body, gear))
+            while (emitT >= 1f) {
+                emitT -= 1f
+                if (puffs.size < MAX_PUFFS) emit(body)
+            }
+        }
+        val it = puffs.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            p.age += dt
+            if (p.age >= p.life) { it.remove(); continue }
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+        }
+    }
+
+    private fun emit(body: BlobBody) {
+        val side = if (Random.nextBoolean()) -1f else 1f
+        val lx = side * 0.8f * r
+        val ly = ry + 0.25f * r
+        val rad = Math.toRadians(body.angle.toDouble())
+        val c = cos(rad).toFloat()
+        val s = sin(rad).toFloat()
+        puffs.add(
+            Puff(
+                body.x + dims.cx + lx * c - ly * s,
+                body.y + dims.cy + lx * s + ly * c,
+                body.vx * 0.2f + (Random.nextFloat() - 0.5f) * 40f * d,
+                body.vy * 0.2f + (60f + Random.nextFloat() * 40f) * d,
+                0.5f + Random.nextFloat() * 0.4f
+            )
+        )
+    }
+
+    private fun flame(body: BlobBody, gear: BlobGear) = gear.jetAmt * (0.3f + 0.7f * body.thrust)
+
+    fun draw(c: Canvas, body: BlobBody, face: BlobFace, gear: BlobGear) {
         drawShadow(c, body)
+        drawPuffs(c, body)
 
         val bob = if (body.hovering) sin(body.time * 2.4f) * 3f * d else 0f
         c.save()
@@ -60,8 +109,11 @@ class BlobRenderer(private val dims: BlobDims) {
         c.translate(0f, ry)
         c.scale(body.scaleX, body.scaleY)
         c.translate(0f, -ry)
+
+        if (gear.jetAmt > 0.02f) drawJetpack(c, body, gear)
         drawTorso(c)
-        drawFace(c, face)
+        drawFace(c, face, gear)
+        if (gear.hpAmt > 0.02f) drawHeadphones(c, gear.hpAmt)
         c.restore()
 
         if (face.mood == Mood.SLEEPY) drawZzz(c, body.time)
@@ -89,6 +141,14 @@ class BlobRenderer(private val dims: BlobDims) {
         }
     }
 
+    private fun drawPuffs(c: Canvas, body: BlobBody) {
+        for (p in puffs) {
+            val t = p.age / p.life
+            fill.color = Color.argb((140 * (1f - t)).toInt(), 175, 178, 186)
+            c.drawCircle(p.x - body.x, p.y - body.y, (3f + 7f * t) * d, fill)
+        }
+    }
+
     // ---- body ----
 
     private fun drawTorso(c: Canvas) {
@@ -113,20 +173,120 @@ class BlobRenderer(private val dims: BlobDims) {
         c.drawOval(rect, outline)
     }
 
+    // ---- accessories ----
+
+    /** Fades an accessory in while it drops down from above. */
+    private inline fun appear(c: Canvas, amt: Float, draw: () -> Unit) {
+        c.saveLayerAlpha(layer, (255 * amt.coerceIn(0f, 1f)).toInt())
+        c.translate(0f, -(1f - amt) * 0.5f * ry)
+        draw()
+        c.restore()
+    }
+
+    private fun drawHeadphones(c: Canvas, amt: Float) = appear(c, amt) {
+        path.reset()
+        path.moveTo(-0.95f * r, -0.1f * ry)
+        path.cubicTo(-0.95f * r, -1.35f * ry, 0.95f * r, -1.35f * ry, 0.95f * r, -0.1f * ry)
+        stroke.color = ink
+        stroke.strokeWidth = 7f * d
+        c.drawPath(path, stroke)
+        stroke.color = Color.parseColor("#3A4258")
+        stroke.strokeWidth = 4f * d
+        c.drawPath(path, stroke)
+        stroke.color = ink
+        stroke.strokeWidth = 3.3f * d
+
+        for (side in floatArrayOf(-1f, 1f)) {
+            rect.set(side * 0.97f * r - 0.17f * r, -0.38f * ry, side * 0.97f * r + 0.17f * r, 0.22f * ry)
+            fill.color = Color.parseColor("#FF7A8A")
+            c.drawOval(rect, fill)
+            c.drawOval(rect, stroke)
+            rect.inset(0.06f * r, 0.1f * ry)
+            fill.color = Color.parseColor("#FFB3BC")
+            c.drawOval(rect, fill)
+        }
+    }
+
+    private fun drawSunglasses(c: Canvas, amt: Float) = appear(c, amt) {
+        val ex = 0.33f * r
+        val ey = -0.2f * ry
+        val hw = 0.23f * r
+        val hh = 0.18f * ry
+
+        stroke.strokeWidth = 3.3f * d
+        c.drawLine(-0.11f * r, ey - 0.02f * ry, 0.11f * r, ey - 0.02f * ry, stroke)
+        c.drawLine(-ex - hw, ey - 0.04f * ry, -0.92f * r, ey - 0.1f * ry, stroke)
+        c.drawLine(ex + hw, ey - 0.04f * ry, 0.92f * r, ey - 0.1f * ry, stroke)
+
+        for (side in floatArrayOf(-1f, 1f)) {
+            rect.set(side * ex - hw, ey - hh, side * ex + hw, ey + hh)
+            fill.color = Color.parseColor("#1E2433")
+            c.drawRoundRect(rect, 0.12f * r, 0.12f * r, fill)
+            c.drawRoundRect(rect, 0.12f * r, 0.12f * r, stroke)
+            stroke.color = Color.argb(150, 255, 255, 255)
+            stroke.strokeWidth = 2f * d
+            c.drawLine(side * ex - 0.1f * r, ey - 0.05f * ry, side * ex + 0.02f * r, ey - 0.12f * ry, stroke)
+            stroke.color = ink
+            stroke.strokeWidth = 3.3f * d
+        }
+    }
+
+    private fun drawJetpack(c: Canvas, body: BlobBody, gear: BlobGear) = appear(c, gear.jetAmt) {
+        val f = flame(body, gear)
+        for ((i, side) in floatArrayOf(-1f, 1f).withIndex()) {
+            val cx = side * 0.8f * r
+            rect.set(cx - 0.19f * r, -0.4f * ry, cx + 0.19f * r, 0.78f * ry)
+            fill.color = Color.parseColor("#C3CBD8")
+            c.drawRoundRect(rect, 0.12f * r, 0.12f * r, fill)
+            fill.color = Color.parseColor("#FF6B6B")
+            c.drawRect(cx - 0.19f * r, -0.15f * ry, cx + 0.19f * r, 0.05f * ry, fill)
+            c.drawRoundRect(rect, 0.12f * r, 0.12f * r, stroke)
+
+            val y0 = 0.78f * ry
+            path.reset()
+            path.moveTo(cx - 0.12f * r, y0)
+            path.lineTo(cx + 0.12f * r, y0)
+            path.lineTo(cx + 0.08f * r, y0 + 0.17f * ry)
+            path.lineTo(cx - 0.08f * r, y0 + 0.17f * ry)
+            path.close()
+            fill.color = Color.parseColor("#4A5568")
+            c.drawPath(path, fill)
+            c.drawPath(path, stroke)
+
+            val flicker = 0.88f + 0.12f * sin(body.time * 47f + i * 1.7f)
+            val len = r * (0.3f + 1.1f * f) * flicker
+            val w = 0.1f * r * (0.8f + 0.4f * f)
+            val top = y0 + 0.17f * ry
+            drawFlame(c, cx, top, w, len, "#FF9F43")
+            drawFlame(c, cx, top, w * 0.55f, len * 0.55f, "#FFE66D")
+        }
+    }
+
+    private fun drawFlame(c: Canvas, cx: Float, top: Float, w: Float, len: Float, color: String) {
+        path.reset()
+        path.moveTo(cx - w, top)
+        path.quadTo(cx - w * 1.1f, top + len * 0.6f, cx, top + len)
+        path.quadTo(cx + w * 1.1f, top + len * 0.6f, cx + w, top)
+        path.close()
+        fill.color = Color.parseColor(color)
+        c.drawPath(path, fill)
+    }
+
     // ---- face ----
 
-    private fun drawFace(c: Canvas, f: BlobFace) {
+    private fun drawFace(c: Canvas, f: BlobFace, gear: BlobGear) {
         c.save()
         c.translate(f.lookX * 0.07f * r, f.lookY * 0.05f * ry)
         val ex = 0.33f * r
         val ey = -0.2f * ry
         val er = 0.145f * r
         val bl = 1f - f.blink * 0.92f
+        val shades = gear.sgAmt > 0.5f
 
         when (f.mood) {
             Mood.NEUTRAL -> {
                 dot(c, -ex, ey, er, bl); dot(c, ex, ey, er, bl)
-                dotMouth(c)
+                if (shades) smirk(c) else dotMouth(c)
             }
             Mood.EXCITED -> {
                 dot(c, -ex, ey, er * 1.15f, bl); dot(c, ex, ey, er * 1.15f, bl)
@@ -160,7 +320,12 @@ class BlobRenderer(private val dims: BlobDims) {
                 spiral(c, -ex, ey, er * 1.3f); spiral(c, ex, ey, er * 1.3f)
                 wave(c, 0.09f * ry)
             }
+            Mood.SMUG -> {
+                dot(c, -ex, ey, er, 0.55f); dot(c, ex, ey, er, 0.55f)
+                smirk(c)
+            }
         }
+        if (gear.sgAmt > 0.02f) drawSunglasses(c, gear.sgAmt)
         c.restore()
     }
 
@@ -212,6 +377,13 @@ class BlobRenderer(private val dims: BlobDims) {
         c.drawPath(path, stroke)
     }
 
+    private fun smirk(c: Canvas) {
+        path.reset()
+        path.moveTo(-0.14f * r, 0.05f * ry)
+        path.quadTo(0.05f * r, 0.14f * ry, 0.2f * r, -0.04f * ry)
+        c.drawPath(path, stroke)
+    }
+
     private fun openMouth(c: Canvas, s: Float) {
         val w = 0.1f * r * (0.6f + 0.4f * s)
         val bottom = -0.02f * ry + 0.26f * ry * s
@@ -244,5 +416,9 @@ class BlobRenderer(private val dims: BlobDims) {
             text.textSize = (9f + 8f * p) * d
             c.drawText("z", dims.cx + 0.5f * r + p * 0.45f * r, dims.cy - ry * 0.75f - p * 26f * d, text)
         }
+    }
+
+    private companion object {
+        const val MAX_PUFFS = 40
     }
 }

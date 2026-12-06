@@ -17,6 +17,9 @@ class Prefs(context: Context) {
     fun motionEnabled() = sp.getBoolean("motion", true)
     fun setMotionEnabled(on: Boolean) = sp.edit().putBoolean("motion", on).apply()
 
+    fun accessoriesEnabled() = sp.getBoolean("accessories", true)
+    fun setAccessoriesEnabled(on: Boolean) = sp.edit().putBoolean("accessories", on).apply()
+
     // Sliders are stored as 0..100 and mapped to useful ranges.
     fun shakeLevel() = sp.getInt("shake", 50)
     fun setShakeLevel(v: Int) = sp.edit().putInt("shake", v).apply()

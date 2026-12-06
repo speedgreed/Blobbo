@@ -1,17 +1,24 @@
 package com.example.blobbo.blob
 
 import android.graphics.RectF
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Picks idle behaviours and reacts to touch. Weighted by energy, with a memory to avoid repeats. */
+/**
+ * Picks idle behaviours and reacts to touch. Weighted by energy and by what he is wearing,
+ * with a short memory so he doesn't repeat himself.
+ */
 class BlobBrain(
     private val body: BlobBody,
     private val face: BlobFace,
+    private val gear: BlobGear,
     private val d: Float
 ) {
-    private enum class Act { REST, STILL, HOP, EXCITED, LEVITATE, SPIN, WIGGLE, NAP, CONFUSED, WATCH }
+    private enum class Act {
+        REST, STILL, HOP, EXCITED, LEVITATE, SPIN, WIGGLE, NAP, CONFUSED, WATCH, DANCE, POSE, FLY
+    }
 
     private var act = Act.REST
     private var actT = 0f
@@ -20,6 +27,10 @@ class BlobBrain(
     private var count = 0
     private var dir = 0f
     private var lookT = 0f
+    private var beatT = 0f
+    private var beats = 0
+    private var wx = 0f
+    private var wy = 0f
     private var energy = 0.7f
     private var bounds = RectF()
     private var wasShaking = false
@@ -47,12 +58,14 @@ class BlobBrain(
         actT += dt
         when (act) {
             Act.REST -> { lookAround(dt); if (actT > actDur) next() }
-            Act.STILL, Act.WIGGLE, Act.WATCH -> if (actT > actDur) next()
+            Act.STILL, Act.WIGGLE, Act.WATCH, Act.POSE -> if (actT > actDur) next()
             Act.CONFUSED -> { face.lookAt(sin(actT * 4f), 0f); if (actT > actDur) next() }
             Act.HOP, Act.EXCITED -> hop()
             Act.LEVITATE -> levitate()
             Act.SPIN -> if (actT > 1.1f) next()
             Act.NAP -> if (actT > actDur) wake()
+            Act.DANCE -> dance(dt)
+            Act.FLY -> fly()
         }
     }
 
@@ -124,11 +137,24 @@ class BlobBrain(
         if (!body.onFloor) { begin(Act.REST); actDur = 0.3f; return }
         adjustEnergy(act)
         val e = energy
+        val hp = gear.headphones
+        val sg = gear.sunglassesOn
+        val music = hp && gear.musicPlaying
+        // Headphones: more dancing, less attention to surroundings. Sunglasses: more posing.
         val base = mapOf(
-            Act.REST to 3f / activity, Act.STILL to 1f / activity, Act.HOP to 2f * (0.5f + e),
-            Act.EXCITED to 0.8f * e, Act.LEVITATE to 1.4f * (0.4f + e),
-            Act.SPIN to 0.7f * (0.5f + e), Act.WIGGLE to 1f,
-            Act.NAP to (1.2f - e) * 2.2f, Act.CONFUSED to 0.6f, Act.WATCH to 1.2f
+            Act.REST to 3f / activity,
+            Act.STILL to 1f / activity,
+            Act.HOP to 2f * (0.5f + e),
+            Act.EXCITED to 0.8f * e,
+            Act.LEVITATE to 1.4f * (0.4f + e),
+            Act.SPIN to 0.7f * (0.5f + e),
+            Act.WIGGLE to 1f,
+            Act.NAP to (1.2f - e) * 2.2f,
+            Act.CONFUSED to 0.6f * (if (hp) 0.3f else if (sg) 0.5f else 1f),
+            Act.WATCH to 1.2f * (if (hp) 0.3f else 1f),
+            Act.DANCE to (if (music) 4f else if (hp) 1.6f else 0.4f),
+            Act.POSE to (if (sg) 1.8f else 0f),
+            Act.FLY to (if (gear.enabled) 0.7f * (0.4f + e) else 0f)
         )
         val weights = base.mapValues { (a, w) -> w * 0.3f.pow(recent.count { it == a }) }
         var r = Random.nextFloat() * weights.values.sum()
@@ -145,6 +171,8 @@ class BlobBrain(
     private fun adjustEnergy(done: Act) {
         energy = when (done) {
             Act.HOP, Act.EXCITED, Act.SPIN, Act.LEVITATE -> energy - 0.06f
+            Act.FLY -> energy - 0.08f
+            Act.DANCE -> energy - 0.04f
             Act.REST, Act.STILL, Act.WATCH -> energy + 0.02f
             else -> energy
         }.coerceIn(0.1f, 1f)
@@ -154,6 +182,9 @@ class BlobBrain(
         act = a; actT = 0f; phase = 0; count = 0
         face.base = if (a == Act.NAP) Mood.SLEEPY else Mood.NEUTRAL
         body.breath = if (a == Act.NAP) 2.5f else 1f
+        body.poseTilt = 0f
+        // The jetpack is only on during flights and the occasional energetic bounce.
+        gear.jetOn = a == Act.FLY || (a == Act.EXCITED && Random.nextFloat() < 0.3f)
         val rnd = Random.nextFloat()
         when (a) {
             Act.REST -> actDur = (1.5f + rnd * 2.5f) / activity
@@ -180,6 +211,15 @@ class BlobBrain(
                 actDur = 3f + rnd * 2f
                 face.lookAt(Random.nextFloat() * 2f - 1f, (Random.nextFloat() * 2f - 1f) * 0.6f)
             }
+            Act.DANCE -> { actDur = 6f + rnd * 4f; beatT = 0f; beats = 0; face.show(Mood.HAPPY, actDur) }
+            Act.POSE -> {
+                actDur = 2.4f
+                body.poseTilt = if (Random.nextBoolean()) 12f else -12f
+                body.squash(-0.1f)
+                face.show(Mood.SMUG, actDur)
+                if (Random.nextInt(3) == 0) { body.hop(300f * d, 0f); body.spin() }
+            }
+            Act.FLY -> { count = 2 + Random.nextInt(3); body.squash(0.15f); face.show(Mood.EXCITED, 2f) }
         }
     }
 
@@ -192,12 +232,16 @@ class BlobBrain(
     }
 
     private fun lookAround(dt: Float) {
+        // With headphones on he is absorbed: eyes stay put, slightly down.
+        if (gear.headphones) { face.lookAt(0f, 0.25f); return }
         lookT -= dt
         if (lookT <= 0f) {
             lookT = 0.8f + Random.nextFloat() * 2f
             face.lookAt(Random.nextFloat() * 2f - 1f, (Random.nextFloat() * 2f - 1f) * 0.5f)
         }
     }
+
+    // ---- multi-step behaviours ----
 
     /** phase 0: crouch, 1: wait for the crouch to read, 2: airborne until landed. */
     private fun hop() {
@@ -229,4 +273,53 @@ class BlobBrain(
             next()
         }
     }
+
+    /** Bob on every beat, with an occasional little spin. */
+    private fun dance(dt: Float) {
+        beatT += dt
+        if (beatT >= 0.46f) {
+            beatT -= 0.46f
+            beats++
+            body.squash(0.07f)
+            if (beats % 2 == 0 && body.onFloor) body.hop(170f * d, 0f) else body.wiggle(0.25f)
+            if (beats % 8 == 0 && Random.nextInt(3) == 0) body.spin()
+        }
+        if (actT > actDur) next()
+    }
+
+    /** Jetpack flight: a few waypoints, an optional barrel roll, then a soft landing. */
+    private fun fly() {
+        when (phase) {
+            0 -> if (actT > 0.2f) { nextWaypoint(); phase = 1; actT = 0f }
+            1 -> if (distTo(wx, wy) < 30f * d || actT > 3.5f) {
+                count--
+                if (count > 0) {
+                    if (Random.nextInt(3) == 0) body.spin()
+                    nextWaypoint()
+                    actT = 0f
+                } else {
+                    wx = bounds.left + (bounds.right - bounds.left) * (0.1f + Random.nextFloat() * 0.8f)
+                    wy = bounds.bottom
+                    body.hover(wx, wy, 700f * d)
+                    phase = 2; actT = 0f
+                }
+            }
+            2 -> if (distTo(wx, wy) < 20f * d || actT > 4f) {
+                body.endHover()
+                gear.jetOn = false
+                phase = 3
+            }
+            3 -> if (body.onFloor) next()
+        }
+    }
+
+    private fun nextWaypoint() {
+        val w = bounds.right - bounds.left
+        val h = bounds.bottom - bounds.top
+        wx = bounds.left + w * (0.05f + Random.nextFloat() * 0.9f)
+        wy = bounds.top + h * (0.1f + Random.nextFloat() * 0.65f)
+        body.hover(wx, wy, 1000f * d)
+    }
+
+    private fun distTo(x: Float, y: Float) = hypot(body.x - x, body.y - y)
 }
