@@ -53,7 +53,7 @@ class BlobGear {
         lastRoll = now
         if (Random.nextFloat() < 0.2f) {
             sunglassesOn = true
-            until = now + 120_000L + Random.nextLong(120_000L)
+            until = now + 20_000L + Random.nextLong(20_000L)
         }
     }
 

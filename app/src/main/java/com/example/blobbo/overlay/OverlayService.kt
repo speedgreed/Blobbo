@@ -167,6 +167,7 @@ class OverlayService : Service(), BlobHost {
 
         val v = BlobView(this, this, dims)
         v.spawn(x, y)
+        if (fy in 0f..0.9f) v.pinHere()
         try {
             wm.addView(v, params)
         } catch (e: Exception) {
@@ -212,6 +213,7 @@ class OverlayService : Service(), BlobHost {
         sensor?.sensitivity = prefs.sensitivity()
         v.setActivity(prefs.activity())
         v.gear.enabled = prefs.accessoriesEnabled()
+        v.tuckEnabled = prefs.tuckEnabled()
         syncSensor()
         if (key == Prefs.KEY_RESET) v.goHome()
     }
@@ -250,15 +252,22 @@ class OverlayService : Service(), BlobHost {
         }
     }
 
-    /** Window top-left range such that the body touches the screen edges (status/nav bars approximated). */
+    /**
+     * Window top-left range such that the body (not the window) touches the screen edges. Bars are
+     * approximated; when he is tucked away in full screen he is smaller and the margins shrink.
+     */
     override fun bounds(): RectF {
         val d = dims.d
         val s = screenSize()
+        val k = view?.boundsScale ?: 1f
+        val fs = view?.fullscreen ?: false
+        val topMargin = (if (fs) 6f else 28f) * d
+        val bottomMargin = (if (fs) 6f else 48f) * d
         return RectF(
-            -(dims.cx - dims.r),
-            28f * d - (dims.cy - dims.ry),
-            s.x - dims.cx - dims.r,
-            s.y - 48f * d - dims.cy - dims.ry
+            -(dims.cx - dims.r * k),
+            topMargin - (dims.cy - dims.ry * k),
+            s.x - dims.cx - dims.r * k,
+            s.y - bottomMargin - dims.cy - dims.ry * k
         )
     }
 

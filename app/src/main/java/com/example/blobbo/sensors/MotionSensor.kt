@@ -32,6 +32,7 @@ class MotionSensor(context: Context, private val state: MotionState) : SensorEve
     private var gX = 0f
     private var gY = 0f
     private var gZ = 0f
+    private var events = 0
     private var tx = 0f
     private var ty = 0f
 
@@ -63,6 +64,8 @@ class MotionSensor(context: Context, private val state: MotionState) : SensorEve
     }
 
     override fun onSensorChanged(e: SensorEvent) {
+        // Re-read the display rotation now and then in case a config change was missed.
+        if (++events % 50 == 0) updateRotation()
         remap(e.values[0], e.values[1])
         when (e.sensor.type) {
             Sensor.TYPE_GRAVITY -> setGravity(tx, ty)

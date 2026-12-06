@@ -17,6 +17,9 @@ class Prefs(context: Context) {
     fun motionEnabled() = sp.getBoolean("motion", true)
     fun setMotionEnabled(on: Boolean) = sp.edit().putBoolean("motion", on).apply()
 
+    fun tuckEnabled() = sp.getBoolean("tuck", true)
+    fun setTuckEnabled(on: Boolean) = sp.edit().putBoolean("tuck", on).apply()
+
     fun accessoriesEnabled() = sp.getBoolean("accessories", true)
     fun setAccessoriesEnabled(on: Boolean) = sp.edit().putBoolean("accessories", on).apply()
 

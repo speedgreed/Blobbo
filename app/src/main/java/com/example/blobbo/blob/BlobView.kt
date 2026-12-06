@@ -3,8 +3,10 @@ package com.example.blobbo.blob
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.RectF
+import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.WindowInsets
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
@@ -49,12 +51,72 @@ class BlobView(
     private var downTime = 0L
     private var lastTapTime = 0L
 
+    // ---- full-screen tucking ----
+    /** Settings switch; when off he never hides. */
+    var tuckEnabled = true
+    var fullscreen = false
+        private set
+    /** Size the body will settle at; the service uses it so he can still reach the screen edges. */
+    val boundsScale: Float get() = if (fullscreen) TUCK_SCALE else 1f
+    private var scale = 1f
+    private var fsCandidate = false
+    private var fsTimer = 0f
+    private var wasPinned = false
+    private var prevX = 0f
+    private var prevY = 0f
+
+    init {
+        // Best effort: when another app hides the status bar (video, game), our window sees it too.
+        setOnApplyWindowInsetsListener { _, insets ->
+            fsCandidate = statusBarHidden(insets)
+            insets
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun statusBarHidden(insets: WindowInsets): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) !insets.isVisible(WindowInsets.Type.statusBars())
+        else (windowSystemUiVisibility and View.SYSTEM_UI_FLAG_FULLSCREEN) != 0
+
+    /** Debounced so a bar flickering for a moment does not move him. */
+    private fun updateFullscreen(dt: Float) {
+        val want = fsCandidate && tuckEnabled
+        if (want == fullscreen) { fsTimer = 0f; return }
+        fsTimer += dt
+        if (fsTimer < 0.8f) return
+        fsTimer = 0f
+        fullscreen = want
+        if (want) tuck() else untuck()
+    }
+
+    /** Shrink and float into the nearest corner so he stays out of the way of the video or game. */
+    private fun tuck() {
+        wasPinned = body.pinned
+        prevX = body.x
+        prevY = body.y
+        brain.reset()
+        val b = host.bounds()
+        val cx = if (body.x < (b.left + b.right) / 2f) b.left else b.right
+        val cy = if (body.y < (b.top + b.bottom) / 2f) b.top else b.bottom
+        body.pin(cx, cy)
+    }
+
+    private fun untuck() {
+        brain.reset()
+        if (wasPinned) body.pin(prevX, prevY) else body.endHover()
+    }
+
     fun spawn(x: Float, y: Float) {
         body.x = x
         body.y = y
     }
 
     fun isCalm() = body.isSettled() && !pressing
+
+    /** Used on startup so he reappears floating where he was left instead of dropping to the floor. */
+    fun pinHere() {
+        body.pin(body.x, body.y)
+    }
 
     fun setActivity(level: Float) {
         brain.activity = level
@@ -74,6 +136,10 @@ class BlobView(
         }
         if (dragging) brain.onDragMove(body.speed01())
 
+        updateFullscreen(dt)
+        scale += ((if (fullscreen) TUCK_SCALE else 1f) - scale) * minOf(1f, dt * 6f)
+        // He can't move through the air without the jetpack, but can idle floating or bounce without it.
+        gear.jetOn = body.travelling
         gear.update(dt)
         body.jetActive = gear.jetAmt > 0.3f
         brain.update(dt, b)
@@ -85,7 +151,10 @@ class BlobView(
     }
 
     override fun onDraw(canvas: Canvas) {
+        canvas.save()
+        canvas.scale(scale, scale, dims.cx, dims.cy)
         renderer.draw(canvas, body, face, gear)
+        canvas.restore()
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -96,7 +165,10 @@ class BlobView(
                 return false
             }
             MotionEvent.ACTION_DOWN -> {
-                if (!renderer.hit(e.x, e.y)) return false
+                // Undo the shrink so the touch area matches what is drawn.
+                val ux = dims.cx + (e.x - dims.cx) / scale
+                val uy = dims.cy + (e.y - dims.cy) / scale
+                if (!renderer.hit(ux, uy)) return false
                 gear.onTap()
                 tracker = VelocityTracker.obtain().also { it.addMovement(e) }
                 downRawX = e.rawX; downRawY = e.rawY
@@ -138,7 +210,7 @@ class BlobView(
         brain.onTouchEnd()
         if (dragging) {
             tracker?.computeCurrentVelocity(1000)
-            body.release(tracker?.xVelocity ?: 0f, tracker?.yVelocity ?: 0f)
+            body.release(tracker?.xVelocity ?: 0f, tracker?.yVelocity ?: 0f, host.bounds())
             brain.onDragEnd()
             dragging = false
         } else if (isUp) {
@@ -162,5 +234,6 @@ class BlobView(
     private companion object {
         const val LONG_MS = 450L
         const val DOUBLE_MS = 300L
+        const val TUCK_SCALE = 0.7f
     }
 }

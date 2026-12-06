@@ -43,12 +43,20 @@ class BlobBody(private val d: Float) {
     var wiggleT = 0f
         private set
 
+    /** Floating where the user put him; the brain avoids moves that need a floor. */
+    var pinned = false
+        private set
+
     /** Set by the view while the jetpack is on: lean/stretch follow acceleration instead of velocity. */
     var jetActive = false
     /** Extra head tilt for confident poses, in degrees. */
     var poseTilt = 0f
 
     val shaking: Boolean get() = shakeLevel > 0.15f
+
+    /** Moving through the air under his own power (flying, relocating, springing back); idle floating is not. */
+    val travelling: Boolean
+        get() = hovering && !held && (hypot(vx, vy) > 60f * d || hypot(hx - x, hy - y) > 24f * d)
 
     private var a = 0f
     private var av = 0f
@@ -61,6 +69,9 @@ class BlobBody(private val d: Float) {
     private var hx = 0f
     private var hy = 0f
     private var hoverCap = 600f * d
+    private var dropT = 0f
+    private var returnX = 0f
+    private var returnY = 0f
     private var sx = 0f
     private var sy = 0f
     private var lastX = 0f
@@ -88,8 +99,12 @@ class BlobBody(private val d: Float) {
         return 360f * spinDir * (spinT * spinT * (3f - 2f * spinT))
     }
 
-    // Small tilts and hand jitter are ignored so he doesn't drift while the phone is held still.
-    private fun dead(v: Float) = if (abs(v) < 0.07f) 0f else v
+    // Tilt only matters past ~37 degrees, and even then it is a weak sideways nudge (max 22% of gravity).
+    private fun tilt(v: Float): Float {
+        val m = abs(v)
+        if (m < 0.6f) return 0f
+        return (if (v < 0f) -1f else 1f) * (m - 0.6f) / 0.4f * 0.22f
+    }
     private fun soft(v: Float) = if (v > 1.5f) v - 1.5f else if (v < -1.5f) v + 1.5f else 0f
     private fun push(acc: Float) = (soft(acc) * 265f * d).coerceIn(-6000f * d, 6000f * d)
 
@@ -98,7 +113,15 @@ class BlobBody(private val d: Float) {
         time += dt
         onFloor = false
         shakeLevel = m.shake
-        gravityDown = m.gy > 0.6f
+
+        // Dropped for a moment from the top half, then springs back to where he was put.
+        if (dropT > 0f) {
+            dropT -= dt
+            if (dropT <= 0f) {
+                pin(returnX, returnY)
+                hoverCap = 900f * d
+            }
+        }
 
         if (held) {
             val k = min(1f, dt * 14f)
@@ -109,8 +132,8 @@ class BlobBody(private val d: Float) {
             accX = 0f
             accY = 0f
         } else {
-            val gxe = dead(m.gx)
-            val gye = dead(m.gy)
+            val gxe = tilt(m.gx)
+            val gye = 1f // gravity always points down the screen, whatever the phone does
             var gAx = 0f
             var gAy = 0f
             if (hovering) {
@@ -227,7 +250,7 @@ class BlobBody(private val d: Float) {
         }
     }
 
-    fun isSettled() = !held && !hovering && onFloor && abs(vx) < 8f * d &&
+    fun isSettled() = !held && (onFloor && !hovering || pinned && abs(vy) < 8f * d) && abs(vx) < 8f * d &&
         abs(a) < 0.02f && abs(av) < 0.3f && wiggleT <= 0f && spinT < 0f &&
         abs(rot - poseTilt) < 1.5f && wobble == 0f && shakeLevel < 0.05f && thrust < 0.02f
 
@@ -236,31 +259,63 @@ class BlobBody(private val d: Float) {
     fun grab() {
         held = true
         hovering = false
+        pinned = false
+        dropT = 0f
         vx = 0f; vy = 0f; sx = 0f; sy = 0f
         lastX = x; lastY = y
     }
 
-    fun release(ivx: Float, ivy: Float) {
+    /**
+     * Where he was let go decides what happens. A hard fling or the lower half: gravity and bounces.
+     * Upper half: he stays put, with a 25% chance of dropping briefly and springing back.
+     */
+    fun release(ivx: Float, ivy: Float, b: RectF) {
         held = false
-        val cap = 4000f * d
-        vx = (ivx * 0.8f).coerceIn(-cap, cap)
-        vy = (ivy * 0.8f).coerceIn(-cap, cap)
-        pvx = vx; pvy = vy
+        pvx = 0f; pvy = 0f
+        val fling = hypot(ivx, ivy) > 1300f * d
+        val lowerHalf = y >= (b.top + b.bottom) / 2f
+        if (fling || lowerHalf) {
+            val cap = 4000f * d
+            vx = (ivx * 0.8f).coerceIn(-cap, cap)
+            vy = (ivy * 0.8f).coerceIn(-cap, cap)
+            pvx = vx; pvy = vy
+        } else if (Random.nextFloat() < 0.25f) {
+            vx = 0f; vy = 0f
+            returnX = x; returnY = y
+            dropT = 0.45f
+        } else {
+            vx = 0f; vy = 0f
+            pin(x, y)
+        }
     }
 
     fun teleport(nx: Float, ny: Float) {
         x = nx; y = ny
         vx = 0f; vy = 0f; pvx = 0f; pvy = 0f
         hovering = false
+        pinned = false
+        dropT = 0f
+    }
+
+    /** Float in place at (tx, ty) until grabbed, shaken or sent home. */
+    fun pin(tx: Float, ty: Float) {
+        hx = tx; hy = ty
+        hoverCap = 500f * d
+        hovering = true
+        pinned = true
     }
 
     fun hover(tx: Float, ty: Float, maxSpeed: Float = 600f * d) {
         hx = tx; hy = ty
         hoverCap = maxSpeed
         hovering = true
+        pinned = false
     }
 
-    fun endHover() { hovering = false }
+    fun endHover() {
+        hovering = false
+        pinned = false
+    }
     fun hop(up: Float, side: Float) { vy = -up; vx = side }
     fun squash(amt: Float) { a += amt }
     fun wiggle(seconds: Float) { wiggleT = seconds }

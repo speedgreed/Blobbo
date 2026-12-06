@@ -116,6 +116,7 @@ class BlobBrain(
             return
         }
         face.show(Mood.SURPRISED, 0.25f)
+        // (hovering, including pinned, was handled above, so he is on a floor or falling here)
         if (!body.onFloor) { body.squash(0.1f); return }
         when (Random.nextInt(5)) {
             0 -> { begin(Act.HOP); count = 1; dir = 0f }
@@ -134,8 +135,10 @@ class BlobBrain(
     // ---- behaviour selection ----
 
     private fun next() {
-        if (!body.onFloor) { begin(Act.REST); actDur = 0.3f; return }
+        if (!body.onFloor && !body.pinned) { begin(Act.REST); actDur = 0.3f; return }
         adjustEnergy(act)
+        // Floating where the user put him: skip anything that needs a floor or moves him away.
+        val free = if (body.pinned) 0f else 1f
         val e = energy
         val hp = gear.headphones
         val sg = gear.sunglassesOn
@@ -144,9 +147,9 @@ class BlobBrain(
         val base = mapOf(
             Act.REST to 3f / activity,
             Act.STILL to 1f / activity,
-            Act.HOP to 2f * (0.5f + e),
-            Act.EXCITED to 0.8f * e,
-            Act.LEVITATE to 1.4f * (0.4f + e),
+            Act.HOP to 2f * (0.5f + e) * free,
+            Act.EXCITED to 0.8f * e * free,
+            Act.LEVITATE to 1.4f * (0.4f + e) * free * (if (gear.enabled) 1f else 0f),
             Act.SPIN to 0.7f * (0.5f + e),
             Act.WIGGLE to 1f,
             Act.NAP to (1.2f - e) * 2.2f,
@@ -154,7 +157,7 @@ class BlobBrain(
             Act.WATCH to 1.2f * (if (hp) 0.3f else 1f),
             Act.DANCE to (if (music) 4f else if (hp) 1.6f else 0.4f),
             Act.POSE to (if (sg) 1.8f else 0f),
-            Act.FLY to (if (gear.enabled) 0.7f * (0.4f + e) else 0f)
+            Act.FLY to (if (gear.enabled) 0.7f * (0.4f + e) * free else 0f)
         )
         val weights = base.mapValues { (a, w) -> w * 0.3f.pow(recent.count { it == a }) }
         var r = Random.nextFloat() * weights.values.sum()
@@ -183,8 +186,6 @@ class BlobBrain(
         face.base = if (a == Act.NAP) Mood.SLEEPY else Mood.NEUTRAL
         body.breath = if (a == Act.NAP) 2.5f else 1f
         body.poseTilt = 0f
-        // The jetpack is only on during flights and the occasional energetic bounce.
-        gear.jetOn = a == Act.FLY || (a == Act.EXCITED && Random.nextFloat() < 0.3f)
         val rnd = Random.nextFloat()
         when (a) {
             Act.REST -> actDur = (1.5f + rnd * 2.5f) / activity
@@ -306,7 +307,6 @@ class BlobBrain(
             }
             2 -> if (distTo(wx, wy) < 20f * d || actT > 4f) {
                 body.endHover()
-                gear.jetOn = false
                 phase = 3
             }
             3 -> if (body.onFloor) next()

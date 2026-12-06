@@ -46,6 +46,21 @@ class SettingsActivity : Activity() {
 
         column.addView(Styles.label(this, "", 4f))
         column.addView(Switch(this).apply {
+            text = "Tuck away in full screen"
+            textSize = 16f
+            setTextColor(Styles.ink)
+            isChecked = prefs.tuckEnabled()
+            setOnCheckedChangeListener { _, on -> prefs.setTuckEnabled(on) }
+        })
+        column.addView(
+            Styles.label(
+                this,
+                "When a video or game hides the status bar, Blobbo shrinks and floats into the nearest corner.",
+                13f, color = Styles.soft
+            )
+        )
+        column.addView(Styles.label(this, "", 4f))
+        column.addView(Switch(this).apply {
             text = "Accessories"
             textSize = 16f
             setTextColor(Styles.ink)
