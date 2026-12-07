@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Point
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.GestureDetector
 import android.view.KeyEvent
@@ -20,7 +19,9 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.example.blobbo.ui.Styles
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import com.example.blobbo.ui.XpTheme
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -73,6 +74,7 @@ abstract class UtilityWindow(
     private val saved = IntArray(4)
     private val minW = dp(230f)
     private val minH = dp(260f)
+    private val TITLE_H = dp(34f)
 
     // ---- lifecycle ----
 
@@ -82,19 +84,29 @@ abstract class UtilityWindow(
         val content = createContent()
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE); cornerRadius = dp(14f).toFloat(); setStroke(dp(2f), Styles.ink)
-            }
+            background = XpTheme.windowFrame(context)
             clipToOutline = true
             outlineProvider = ViewOutlineProvider.BACKGROUND
         }
-        panel.addView(titleBar(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)))
-        panel.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        panel.addView(titleBar(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, TITLE_H))
+        content.setBackgroundColor(XpTheme.face)
+        panel.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            setMargins(dp(3f), 0, dp(3f), dp(3f))
+        })
         root.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(handle(true, true), corner(Gravity.TOP or Gravity.START))
-        root.addView(handle(false, true), corner(Gravity.TOP or Gravity.END))
-        root.addView(handle(true, false), corner(Gravity.BOTTOM or Gravity.START))
-        root.addView(handle(false, false, grip = true), corner(Gravity.BOTTOM or Gravity.END))
+        // Edges and corners: drag any of them to resize.
+        val edge = dp(14f)
+        val big = dp(36f)
+        root.addView(handle(-1, 0), FrameLayout.LayoutParams(edge, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+            .apply { topMargin = TITLE_H; bottomMargin = big })
+        root.addView(handle(1, 0), FrameLayout.LayoutParams(edge, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END)
+            .apply { topMargin = TITLE_H; bottomMargin = big })
+        root.addView(handle(0, 1), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, edge, Gravity.BOTTOM)
+            .apply { marginStart = big; marginEnd = big })
+        root.addView(handle(-1, 1), FrameLayout.LayoutParams(big, big, Gravity.BOTTOM or Gravity.START))
+        root.addView(handle(1, 1, grip = true), FrameLayout.LayoutParams(big, big, Gravity.BOTTOM or Gravity.END))
+        root.addView(handle(-1, -1), FrameLayout.LayoutParams(dp(12f), dp(12f), Gravity.TOP or Gravity.START))
+        root.addView(handle(1, -1), FrameLayout.LayoutParams(dp(12f), dp(12f), Gravity.TOP or Gravity.END))
 
         lp.width = min(dp(320f), s.x - dp(24f))
         lp.height = min(dp(440f), (s.y * 0.6f).toInt())
@@ -235,7 +247,11 @@ abstract class UtilityWindow(
     private inner class Root : FrameLayout(context) {
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> windowFocusable(true)
+                // Only touches on the content take focus; moving or resizing must not disturb the app underneath.
+                MotionEvent.ACTION_DOWN -> {
+                    val edge = dp(14f)
+                    if (e.y > TITLE_H && e.x > edge && e.x < width - edge && e.y < height - edge) windowFocusable(true)
+                }
                 MotionEvent.ACTION_OUTSIDE -> { windowFocusable(false); return false }
             }
             return super.dispatchTouchEvent(e)
@@ -256,17 +272,14 @@ abstract class UtilityWindow(
         val bar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Styles.mint)
-            setPadding(dp(14f), 0, dp(14f), 0)
+            background = XpTheme.titleBar(context)
+            setPadding(dp(10f), 0, dp(8f), 0)
         }
-        bar.addView(TextView(context).apply {
-            text = "$icon  $title"
-            textSize = 15f
-            setTextColor(Styles.ink)
-            maxLines = 1
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(barButton("–") { minimize() })
-        bar.addView(barButton("✕") { close() })
+        bar.addView(XpTheme.titleText(context, "$icon  $title"),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(XpTheme.captionButton(context, "_") { minimize() })
+        bar.addView(XpTheme.captionButton(context, "□") { toggleMaximize() })
+        bar.addView(XpTheme.captionButton(context, "✕", red = true) { close() })
 
         val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDoubleTap(e: MotionEvent): Boolean { toggleMaximize(); return true }
@@ -289,30 +302,20 @@ abstract class UtilityWindow(
         return bar
     }
 
-    private fun barButton(text: String, onClick: () -> Unit) = TextView(context).apply {
-        this.text = text
-        textSize = 18f
-        gravity = Gravity.CENTER
-        setTextColor(Styles.ink)
-        layoutParams = LinearLayout.LayoutParams(dp(40f), ViewGroup.LayoutParams.MATCH_PARENT)
-        setOnClickListener { onClick() }
-    }
-
     // ---- resize handles ----
 
-    private fun corner(g: Int) = FrameLayout.LayoutParams(dp(22f), dp(22f), g)
-
-    private fun handle(left: Boolean, top: Boolean, grip: Boolean = false): View {
+    /** sx/sy: -1 resizes the left/top side, 1 the right/bottom side, 0 leaves that axis alone. */
+    private fun handle(sx: Int, sy: Int, grip: Boolean = false): View {
         val v = object : View(context) {
             private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#14171F"); alpha = 110; strokeWidth = 2f * d; strokeCap = Paint.Cap.ROUND
+                color = Color.parseColor("#6B6B6B"); strokeWidth = 2f * d; strokeCap = Paint.Cap.ROUND
             }
             override fun onDraw(c: Canvas) {
                 if (!grip) return
                 val w = width.toFloat(); val h = height.toFloat()
                 for (i in 1..3) {
                     val o = i * 5f * d
-                    c.drawLine(w - 3f * d, h - o, w - o, h - 3f * d, p)
+                    c.drawLine(w - 6f * d, h - o - 3f * d, w - o - 6f * d, h - 6f * d, p)
                 }
             }
         }
@@ -328,16 +331,16 @@ abstract class UtilityWindow(
                     val s = screen()
                     val ddx = (e.rawX - rx).toInt()
                     val ddy = (e.rawY - ry).toInt()
-                    if (left) {
+                    if (sx < 0) {
                         val nx = (r[0] + ddx).coerceIn(0, r[0] + r[2] - minW)
                         lp.x = nx; lp.width = r[0] + r[2] - nx
-                    } else {
+                    } else if (sx > 0) {
                         lp.width = (r[2] + ddx).coerceIn(minW, s.x - r[0])
                     }
-                    if (top) {
+                    if (sy < 0) {
                         val ny = (r[1] + ddy).coerceIn(topInset(), r[1] + r[3] - minH)
                         lp.y = ny; lp.height = r[1] + r[3] - ny
-                    } else {
+                    } else if (sy > 0) {
                         lp.height = (r[3] + ddy).coerceIn(minH, s.y - r[1])
                     }
                     update()
@@ -352,9 +355,12 @@ abstract class UtilityWindow(
     // ---- minimized bubble ----
 
     private inner class BubbleView(private val params: WindowManager.LayoutParams) : View(context) {
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Styles.mint }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Styles.ink; style = Paint.Style.STROKE; strokeWidth = 2.4f * d
+            color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 3f * d
+        }
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = XpTheme.frameEdge; style = Paint.Style.STROKE; strokeWidth = 1.5f * d
         }
         private val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 24f * d; textAlign = Paint.Align.CENTER }
         private var dx = 0f; private var dy = 0f; private var sx = 0; private var sy = 0
@@ -362,6 +368,8 @@ abstract class UtilityWindow(
 
         override fun onDraw(c: Canvas) {
             val r = width / 2f - line.strokeWidth
+            fill.shader = LinearGradient(0f, 0f, 0f, height.toFloat(), XpTheme.titleTop, XpTheme.titleBottom, Shader.TileMode.CLAMP)
+            c.drawCircle(width / 2f, height / 2f, r + line.strokeWidth / 2f, edge)
             c.drawCircle(width / 2f, height / 2f, r, fill)
             c.drawCircle(width / 2f, height / 2f, r, line)
             val fm = glyph.fontMetrics

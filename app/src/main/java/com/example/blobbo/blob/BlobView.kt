@@ -55,6 +55,9 @@ class BlobView(
 
     fun onContext(c: ScreenContext) = brain.onContext(c)
 
+    /** Freezes his behaviour in place while a menu is open. */
+    fun setHold(on: Boolean) { brain.hold = on }
+
     // ---- tucking away (full screen or keyboard up) ----
     /** When off, full-screen apps no longer tuck him away. */
     var tuckEnabled = true
@@ -228,8 +231,8 @@ class BlobView(
             when {
                 now - downTime >= LONG_MS -> brain.onLongPressRelease()
                 now - lastTapTime < DOUBLE_MS -> {
-                    brain.onDoubleTap()
                     onDoubleTap?.invoke()
+                    brain.onDoubleTap()
                     lastTapTime = 0L
                 }
                 else -> {

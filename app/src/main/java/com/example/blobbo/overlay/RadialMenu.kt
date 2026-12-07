@@ -12,7 +12,6 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -21,7 +20,8 @@ import kotlin.math.sin
 class RadialMenu(
     context: Context,
     private val wm: WindowManager,
-    private val onPick: (String) -> Unit
+    private val onPick: (String) -> Unit,
+    private val onVisible: (Boolean) -> Unit = {}
 ) {
     class Item(val id: String, val icon: String, val label: String, val enabled: Boolean = true)
 
@@ -46,6 +46,7 @@ class RadialMenu(
             try {
                 wm.addView(view, lp)
                 attached = true
+                onVisible(true)
             } catch (e: Exception) {
                 return
             }
@@ -61,6 +62,7 @@ class RadialMenu(
         if (!attached) return
         attached = false
         try { wm.removeView(view) } catch (e: Exception) { }
+        onVisible(false)
     }
 
     private class MenuView(context: Context) : View(context) {
@@ -90,17 +92,56 @@ class RadialMenu(
         fun setup(x: Float, y: Float, screen: Point, list: List<Item>) {
             cx = x; cy = y; items = list
             xs = FloatArray(list.size); ys = FloatArray(list.size)
-            // Fan out toward the middle of the screen so nothing goes off the edge.
-            val base = atan2(screen.y / 2f - y, screen.x / 2f - x)
-            val span = Math.toRadians(if (list.size > 1) 200.0 else 0.0).toFloat()
-            val m = rad + 10f * d
-            for (i in list.indices) {
-                val a = if (list.size > 1) base - span / 2f + span * i / (list.size - 1) else base
-                xs[i] = (x + cos(a) * ring).coerceIn(m, screen.x - m)
-                ys[i] = (y + sin(a) * ring).coerceIn(m, screen.y - m)
-            }
+            layoutItems(screen)
             start = SystemClock.elapsedRealtime()
             invalidate()
+        }
+
+        /**
+         * Evenly spaced all the way around him. If that would go off screen, the same even spacing is
+         * used on the longest stretch of the circle that fits, with the circle widened if buttons would touch.
+         */
+        private fun layoutItems(screen: Point) {
+            val n = items.size
+            val m = rad + 8f * d
+            val maxY = screen.y - m - 16f * d
+            fun fits(a: Double, r: Float): Boolean {
+                val px = cx + (cos(a) * r).toFloat()
+                val py = cy + (sin(a) * r).toFloat()
+                return px in m..(screen.x - m) && py in m..maxY
+            }
+            var r = ring
+            var start = -Math.PI / 2
+            var length = 2 * Math.PI
+            var closed = true
+            for (pass in 0 until 6) {
+                val ok = BooleanArray(360) { fits(Math.toRadians(it.toDouble()), r) }
+                if (ok.all { it }) { start = -Math.PI / 2; length = 2 * Math.PI; closed = true }
+                else {
+                    // longest run of fitting degrees, circular
+                    var bestLen = 0; var bestAt = 0
+                    var i = 0
+                    while (i < 360) {
+                        if (!ok[i]) { i++; continue }
+                        var len = 0
+                        while (len < 360 && ok[(i + len) % 360]) len++
+                        if (len > bestLen) { bestLen = len; bestAt = i }
+                        i += maxOf(len, 1)
+                    }
+                    start = Math.toRadians(bestAt.toDouble())
+                    length = Math.toRadians(maxOf(bestLen - 1, 0).toDouble())
+                    closed = false
+                }
+                val step = if (closed) length / n else length / maxOf(n - 1, 1)
+                val need = ((2 * rad + 8f * d) / (2 * Math.sin(maxOf(step, 0.05) / 2))).toFloat()
+                if (need <= r || r >= 170f * d) break
+                r = minOf(need, 170f * d)
+            }
+            for (i in 0 until n) {
+                val a = if (closed) start + length * i / n else start + length * i / maxOf(n - 1, 1)
+                xs[i] = (cx + (cos(a) * r).toFloat()).coerceIn(m, screen.x - m)
+                ys[i] = (cy + (sin(a) * r).toFloat()).coerceIn(m, maxY)
+            }
         }
 
         private fun ease(t: Float): Float {

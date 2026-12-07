@@ -20,7 +20,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import com.example.blobbo.ui.Styles
+import android.content.res.ColorStateList
+import com.example.blobbo.ui.XpTheme
 
 /** Mini browser: back, forward, refresh, address bar. Searches with DuckDuckGo when you type words. */
 class BrowserWindow(
@@ -69,23 +70,23 @@ class BrowserWindow(
             }
         }
 
-        back = navButton("◀") { if (web.canGoBack()) web.goBack() }
-        forward = navButton("▶") { if (web.canGoForward()) web.goForward() }
-        val refresh = navButton("⟳") { web.reload() }
+        back = XpTheme.greenRound(context, "◀") { if (web.canGoBack()) web.goBack() }
+        forward = XpTheme.greenRound(context, "▶") { if (web.canGoForward()) web.goForward() }
+        val refresh = XpTheme.toolButton(context, "⟳") { web.reload() }
+        val go = XpTheme.greenRound(context, "➜", 28f) { submit() }
 
         address = EditText(context).apply {
             setSingleLine()
             textSize = 14f
-            setTextColor(Styles.ink)
+            setTextColor(XpTheme.text)
+            background = XpTheme.fieldBackground(context)
             hint = "Search or type a web address"
             inputType = InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setPadding(dp(8f), 0, dp(8f), 0)
             setOnEditorActionListener { v, action, e ->
                 if (action == EditorInfo.IME_ACTION_GO || e?.keyCode == KeyEvent.KEYCODE_ENTER) {
-                    web.loadUrl(toUrl(text.toString()))
-                    clearFocus()
-                    context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
+                    submit()
                     true
                 } else false
             }
@@ -99,32 +100,32 @@ class BrowserWindow(
 
         val nav = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Styles.bg)
+            setBackgroundColor(XpTheme.face)
             gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(3f), dp(4f), dp(4f), dp(4f))
             addView(back); addView(forward); addView(refresh)
-            addView(address, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            addView(address, LinearLayout.LayoutParams(0, dp(30f), 1f).apply { setMargins(dp(5f), 0, dp(2f), 0) })
+            addView(go)
         }
         loadBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
+            progressTintList = ColorStateList.valueOf(android.graphics.Color.parseColor("#2EAA2E"))
             visibility = View.GONE
         }
 
         web.loadUrl(HOME)
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)))
+            addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)))
             addView(loadBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3f)))
             addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
     }
 
-    private fun navButton(glyph: String, onClick: () -> Unit) = TextView(context).apply {
-        text = glyph
-        textSize = 16f
-        gravity = android.view.Gravity.CENTER
-        setTextColor(Styles.ink)
-        layoutParams = LinearLayout.LayoutParams((38 * context.resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
-        setOnClickListener { onClick() }
+    private fun submit() {
+        web.loadUrl(toUrl(address.text.toString()))
+        address.clearFocus()
+        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
     }
 
     private fun syncButtons() {

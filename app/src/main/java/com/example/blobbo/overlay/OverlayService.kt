@@ -184,7 +184,7 @@ class OverlayService : Service(), BlobHost {
         sensor = MotionSensor(this, v.motion)
         gearMonitor = GearMonitor(this, v.gear)
         awareness = AwarenessMonitor(this) { c -> view?.onContext(c) }
-        menu = RadialMenu(this, wm) { id -> openUtility(id) }
+        menu = RadialMenu(this, wm, { id -> openUtility(id) }, { shown -> view?.setHold(shown) })
         v.onDoubleTap = { openMenu() }
 
         val filter = IntentFilter().apply {

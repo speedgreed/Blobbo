@@ -23,14 +23,12 @@ class Prefs(context: Context) {
     fun accessoriesEnabled() = sp.getBoolean("accessories", true)
     fun setAccessoriesEnabled(on: Boolean) = sp.edit().putBoolean("accessories", on).apply()
 
-    fun thoughtsEnabled() = sp.getBoolean("thoughts", true)
-    fun setThoughtsEnabled(on: Boolean) = sp.edit().putBoolean("thoughts", on).apply()
+    fun awarenessEnabled() = sp.getBoolean("awareness", true)
+    fun dodgeEnabled() = sp.getBoolean("dodge", true)
 
-    fun awarenessEnabled() = sp.getBoolean("awareness", false)
-    fun setAwarenessEnabled(on: Boolean) = sp.edit().putBoolean("awareness", on).apply()
-
-    fun dodgeEnabled() = sp.getBoolean("dodge", false)
-    fun setDodgeEnabled(on: Boolean) = sp.edit().putBoolean("dodge", on).apply()
+    /** The Usage Access screen is only opened automatically once. */
+    fun usageAsked() = sp.getBoolean("usage_asked", false)
+    fun setUsageAsked() = sp.edit().putBoolean("usage_asked", true).apply()
 
     // Sliders are stored as 0..100 and mapped to useful ranges.
     fun shakeLevel() = sp.getInt("shake", 50)
