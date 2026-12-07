@@ -33,7 +33,7 @@ class BrowserWindow(
 
     private lateinit var web: WebView
     private lateinit var address: EditText
-    private lateinit var progress: ProgressBar
+    private lateinit var loadBar: ProgressBar
     private lateinit var back: TextView
     private lateinit var forward: TextView
 
@@ -63,8 +63,8 @@ class BrowserWindow(
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(v: WebView, p: Int) {
-                    progress.progress = p
-                    progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
+                    loadBar.progress = p
+                    loadBar.visibility = if (p in 1..99) View.VISIBLE else View.GONE
                 }
             }
         }
@@ -104,7 +104,7 @@ class BrowserWindow(
             addView(back); addView(forward); addView(refresh)
             addView(address, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
-        progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+        loadBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             visibility = View.GONE
         }
@@ -113,7 +113,7 @@ class BrowserWindow(
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)))
-            addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3f)))
+            addView(loadBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3f)))
             addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
     }
