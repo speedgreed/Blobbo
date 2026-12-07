@@ -3,6 +3,10 @@ package com.example.blobbo.overlay
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.view.ContextThemeWrapper
+import android.webkit.WebSettings
 import android.graphics.Point
 import android.net.Uri
 import android.text.InputType
@@ -42,7 +46,15 @@ class BrowserWindow(
         val d = context.resources.displayMetrics.density
         fun dp(v: Float) = (v * d).toInt()
 
-        web = WebView(context).apply {
+        // A dark theme on the WebView's context is what lets Android darken pages on newer versions.
+        web = WebView(ContextThemeWrapper(context, android.R.style.Theme_Material_NoActionBar)).apply {
+            setBackgroundColor(DARK_BG)
+            if (Build.VERSION.SDK_INT >= 33) {
+                settings.isAlgorithmicDarkeningAllowed = true
+            } else if (Build.VERSION.SDK_INT >= 29) {
+                @Suppress("DEPRECATION")
+                settings.forceDark = WebSettings.FORCE_DARK_ON
+            }
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.setSupportZoom(true)
@@ -78,8 +90,13 @@ class BrowserWindow(
         address = EditText(context).apply {
             setSingleLine()
             textSize = 14f
-            setTextColor(XpTheme.text)
-            background = XpTheme.fieldBackground(context)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#9AA0A6"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#3C4048"))
+                cornerRadius = dp(3f).toFloat()
+                setStroke(dp(1f), Color.parseColor("#5F6368"))
+            }
             hint = "Search or type a web address"
             inputType = InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
@@ -100,7 +117,7 @@ class BrowserWindow(
 
         val nav = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(XpTheme.face)
+            setBackgroundColor(Color.parseColor("#2A2D33"))
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(dp(3f), dp(4f), dp(4f), dp(4f))
             addView(back); addView(forward); addView(refresh)
@@ -160,5 +177,6 @@ class BrowserWindow(
 
     private companion object {
         const val HOME = "https://duckduckgo.com"
+        val DARK_BG = Color.parseColor("#1E1F22")
     }
 }

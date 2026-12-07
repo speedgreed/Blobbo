@@ -1,7 +1,15 @@
 package com.example.blobbo.ui
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -30,10 +38,34 @@ object XpTheme {
             if (edgeW > 0) setStroke(edgeW, edge)
         }
 
-    fun windowFrame(ctx: Context) = GradientDrawable().apply {
-        setColor(frame)
-        cornerRadius = dp(ctx, 10f).toFloat()
-        setStroke(dp(ctx, 1f), frameEdge)
+    /** Blue border around the window. The middle is left empty so a tool can be see-through. */
+    fun windowFrame(ctx: Context): Drawable = FrameDrawable(ctx)
+
+    private class FrameDrawable(ctx: Context) : Drawable() {
+        private val radius = dp(ctx, 10f).toFloat()
+        private val titleH = dp(ctx, 34f).toFloat()
+        private val side = dp(ctx, 3f).toFloat()
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = frame }
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameEdge; style = Paint.Style.STROKE; strokeWidth = dp(ctx, 1f).toFloat()
+        }
+        private val path = Path().apply { fillType = Path.FillType.EVEN_ODD }
+
+        override fun draw(c: Canvas) {
+            val b = bounds
+            path.reset()
+            path.addRoundRect(RectF(b), radius, radius, Path.Direction.CW)
+            path.addRect(b.left + side, b.top + titleH, b.right - side, b.bottom - side, Path.Direction.CW)
+            c.drawPath(path, fill)
+            val h = edge.strokeWidth / 2f
+            c.drawRoundRect(RectF(b.left + h, b.top + h, b.right - h, b.bottom - h), radius, radius, edge)
+        }
+
+        override fun getOutline(outline: Outline) { outline.setRoundRect(bounds, radius) }
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(filter: ColorFilter?) = Unit
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 
     fun titleBar(ctx: Context): GradientDrawable {
