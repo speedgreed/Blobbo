@@ -266,14 +266,14 @@ class BlobBody(private val d: Float) {
     }
 
     /**
-     * Where he was let go decides what happens. A hard fling or the lower half: gravity and bounces.
-     * Upper half: he stays put, with a 25% chance of dropping briefly and springing back.
+     * Where he was let go decides what happens. A hard fling or the lower 40%: gravity and bounces.
+     * Upper 60%: he stays put, with a 25% chance of dropping briefly and springing back.
      */
     fun release(ivx: Float, ivy: Float, b: RectF) {
         held = false
         pvx = 0f; pvy = 0f
         val fling = hypot(ivx, ivy) > 1300f * d
-        val lowerHalf = y >= (b.top + b.bottom) / 2f
+        val lowerHalf = y >= b.top + (b.bottom - b.top) * 0.6f
         if (fling || lowerHalf) {
             val cap = 4000f * d
             vx = (ivx * 0.8f).coerceIn(-cap, cap)

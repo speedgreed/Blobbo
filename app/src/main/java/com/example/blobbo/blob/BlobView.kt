@@ -15,8 +15,6 @@ import kotlin.math.hypot
 interface BlobHost {
     fun place(x: Float, y: Float)
 
-    fun showBubble(text: String, seconds: Float)
-
     /** Allowed range for the window's top-left, already adjusted so the body (not the window) meets the edges. */
     fun bounds(): RectF
 }
@@ -33,9 +31,7 @@ class BlobView(
 
     /** Headphones, sunglasses and jetpack state; written by the gear monitor and the brain. */
     val gear = BlobGear()
-    private val brain = BlobBrain(body, face, gear, dims.d).also { b ->
-        b.onThought = { t, s -> if (thoughtsEnabled && !fullscreen) host.showBubble(t, s) }
-    }
+    private val brain = BlobBrain(body, face, gear, dims.d)
     private val renderer = BlobRenderer(dims)
 
     /** Written by the service's motion sensor; read by the physics each tick. */
@@ -55,19 +51,17 @@ class BlobView(
     private var downTime = 0L
     private var lastTapTime = 0L
 
-    var thoughtsEnabled = true
-    var dodgeEnabled = false
-    val currentScale: Float get() = scale
+    var dodgeEnabled = true
 
     fun onContext(c: ScreenContext) = brain.onContext(c)
 
-    // ---- full-screen tucking ----
-    /** Settings switch; when off he never hides. */
+    // ---- tucking away (full screen or keyboard up) ----
+    /** When off, full-screen apps no longer tuck him away. */
     var tuckEnabled = true
-    var fullscreen = false
+    var tucked = false
         private set
     /** Size the body will settle at; the service uses it so he can still reach the screen edges. */
-    val boundsScale: Float get() = if (fullscreen) TUCK_SCALE else 1f
+    val boundsScale: Float get() = if (tucked) TUCK_SCALE else 1f
     private var scale = 1f
     private var fsCandidate = false
     private var fsTimer = 0f
@@ -89,13 +83,14 @@ class BlobView(
         else (windowSystemUiVisibility and View.SYSTEM_UI_FLAG_FULLSCREEN) != 0
 
     /** Debounced so a bar flickering for a moment does not move him. */
-    private fun updateFullscreen(dt: Float) {
+    private fun updateTuck(dt: Float) {
         val want = fsCandidate && tuckEnabled
-        if (want == fullscreen) { fsTimer = 0f; return }
+        if (want == tucked) { fsTimer = 0f; return }
         fsTimer += dt
         if (fsTimer < 0.8f) return
         fsTimer = 0f
-        fullscreen = want
+        tucked = want
+        brain.tucked = want
         if (want) tuck() else untuck()
     }
 
@@ -146,8 +141,8 @@ class BlobView(
         }
         if (dragging) brain.onDragMove(body.speed01())
 
-        updateFullscreen(dt)
-        scale += ((if (fullscreen) TUCK_SCALE else 1f) - scale) * minOf(1f, dt * 6f)
+        updateTuck(dt)
+        scale += ((if (tucked) TUCK_SCALE else 1f) - scale) * minOf(1f, dt * 6f)
         // He can't move through the air without the jetpack, but can idle floating or bounce without it.
         gear.jetOn = body.travelling
         gear.update(dt)

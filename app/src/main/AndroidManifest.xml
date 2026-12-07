@@ -6,9 +6,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Optional: only requested from Settings, to tell headphones from car stereos. -->
+    <!-- Only used by the mini browser. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Optional: requested once when the app opens, to tell headphones from car stereos. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!-- Optional: only requested from Settings, to notice which kind of app is in front. -->
+    <!-- Optional: opened once on first wake-up, to notice which kind of app is in front. -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -28,10 +30,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name=".SettingsActivity"
-            android:exported="false" />
 
         <service
             android:name=".overlay.OverlayService"

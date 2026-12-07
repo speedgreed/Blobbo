@@ -23,6 +23,7 @@ import android.provider.Settings
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.WindowManager
+import android.widget.Toast
 import com.example.blobbo.blob.BlobDims
 import com.example.blobbo.blob.BlobHost
 import com.example.blobbo.blob.BlobView
@@ -47,7 +48,8 @@ class OverlayService : Service(), BlobHost {
     private var sensor: MotionSensor? = null
     private var gearMonitor: GearMonitor? = null
     private var awareness: AwarenessMonitor? = null
-    private var bubble: BubbleOverlay? = null
+    private var menu: RadialMenu? = null
+    private val utilities = mutableMapOf<String, UtilityWindow>()
     private var view: BlobView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var active = false
@@ -72,7 +74,6 @@ class OverlayService : Service(), BlobHost {
                 val calm = view?.isCalm() == true
                 if (!calm || acc >= 0.031f) {
                     view?.tick(acc.coerceAtMost(0.05f))
-                    followBubble()
                     saveT += acc
                     acc = 0f
                     if (saveT > 3f) { saveT = 0f; savePosition() }
@@ -183,7 +184,8 @@ class OverlayService : Service(), BlobHost {
         sensor = MotionSensor(this, v.motion)
         gearMonitor = GearMonitor(this, v.gear)
         awareness = AwarenessMonitor(this) { c -> view?.onContext(c) }
-        bubble = BubbleOverlay(this, wm)
+        menu = RadialMenu(this, wm) { id -> openUtility(id) }
+        v.onDoubleTap = { openMenu() }
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -204,7 +206,7 @@ class OverlayService : Service(), BlobHost {
         if (on == active) return
         active = on
         frame.reset()
-        if (!on) bubble?.hide()
+        if (!on) menu?.hide()
         val choreographer = Choreographer.getInstance()
         if (on) choreographer.postFrameCallback(frame) else choreographer.removeFrameCallback(frame)
         syncSensor()
@@ -225,9 +227,7 @@ class OverlayService : Service(), BlobHost {
         v.setActivity(prefs.activity())
         v.gear.enabled = prefs.accessoriesEnabled()
         v.tuckEnabled = prefs.tuckEnabled()
-        v.thoughtsEnabled = prefs.thoughtsEnabled()
         v.dodgeEnabled = prefs.dodgeEnabled()
-        if (!v.thoughtsEnabled) bubble?.hide()
         syncSensor()
         if (key == Prefs.KEY_RESET) v.goHome()
     }
@@ -249,19 +249,47 @@ class OverlayService : Service(), BlobHost {
         sensor?.updateRotation()
     }
 
-    // ---- BlobHost ----
+    // ---- double-tap menu and utility windows ----
 
-    override fun showBubble(text: String, seconds: Float) {
-        bubble?.show(text, seconds)
-    }
-
-    private fun followBubble() {
-        val b = bubble ?: return
-        if (!b.showing) return
+    private fun openMenu() {
         val v = view ?: return
-        val k = v.currentScale
-        b.update(v.body.x + dims.cx, v.body.y + dims.cy, dims.ry * k, screenSize())
+        menu?.show(
+            v.body.x + dims.cx, v.body.y + dims.cy, screenSize(),
+            listOf(
+                RadialMenu.Item("browser", "🌐", "Browser"),
+                RadialMenu.Item("sketch", "✏️", "Sketch", enabled = false),
+                RadialMenu.Item("notes", "📝", "Notes", enabled = false),
+                RadialMenu.Item("apps", "⭐", "Apps", enabled = false),
+                RadialMenu.Item("picker", "🎲", "Picker", enabled = false)
+            )
+        )
     }
+
+    private fun openUtility(id: String) {
+        val existing = utilities[id]
+        if (existing != null) { existing.bringUp(); return }
+        val w: UtilityWindow = when (id) {
+            "browser" -> BrowserWindow(this, wm, { screenSize() }, { bringBlobToFront() }, { done -> utilities.values.remove(done) })
+            else -> {
+                Toast.makeText(this, "Coming in the next update", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        utilities[id] = w
+        w.show()
+    }
+
+    /** Windows added later sit on top, so re-add him to keep him floating above the tools. */
+    private fun bringBlobToFront() {
+        val v = view ?: return
+        val p = lp ?: return
+        try {
+            wm.removeViewImmediate(v)
+            wm.addView(v, p)
+        } catch (e: Exception) { }
+    }
+
+    // ---- BlobHost ----
 
     override fun place(x: Float, y: Float) {
         val p = lp ?: return
@@ -286,7 +314,7 @@ class OverlayService : Service(), BlobHost {
         val d = dims.d
         val s = screenSize()
         val k = view?.boundsScale ?: 1f
-        val fs = view?.fullscreen ?: false
+        val fs = view?.tucked ?: false
         val topMargin = (if (fs) 6f else 28f) * d
         val bottomMargin = (if (fs) 6f else 48f) * d
         return RectF(
@@ -317,7 +345,8 @@ class OverlayService : Service(), BlobHost {
             sensor?.stop()
             gearMonitor?.stop()
             awareness?.stop()
-            bubble?.hide()
+            menu?.hide()
+            for (w in utilities.values.toList()) w.close()
             try { unregisterReceiver(screenReceiver) } catch (e: Exception) { }
             try { wm.removeView(view) } catch (e: Exception) { }
             view = null

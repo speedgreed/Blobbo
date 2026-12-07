@@ -35,16 +35,13 @@ class BlobBrain(
     private var bounds = RectF()
     private var wasShaking = false
     private val recent = ArrayDeque<Act>()
-
-    /** Shown as a thought bubble by the view; text and seconds. */
-    var onThought: ((String, Float) -> Unit)? = null
+    /** Set while he is tucked into a corner (full screen): he stays put. */
+    var tucked = false
     var screen = ScreenContext.NONE
         private set
-    private var thoughtT = 40f + Random.nextFloat() * 60f
     private var ctxCool = 0f
     private var dodgeCool = 0f
     private var dodgeDir = 1f
-    private var lastThought = ""
 
     /** Higher = fewer long rests and more movement (from settings). */
     var activity = 1f
@@ -68,11 +65,6 @@ class BlobBrain(
         actT += dt
         ctxCool -= dt
         dodgeCool -= dt
-        thoughtT -= dt
-        if (thoughtT <= 0f) {
-            thoughtT = (120f + Random.nextFloat() * 180f) / activity
-            if (calmEnough()) randomThought()
-        }
         when (act) {
             Act.REST -> { lookAround(dt); if (actT > actDur) next() }
             Act.STILL, Act.WIGGLE, Act.WATCH, Act.POSE -> if (actT > actDur) next()
@@ -145,20 +137,7 @@ class BlobBrain(
         }
     }
 
-    // ---- thoughts and screen awareness ----
-
-    private fun calmEnough() = act != Act.NAP && act != Act.DODGE && !body.held
-
-    private fun say(text: String, seconds: Float = 3.5f) {
-        if (text == lastThought) return
-        lastThought = text
-        onThought?.invoke(text, seconds)
-    }
-
-    private fun randomThought() {
-        say(listOf("...", "Hmm.", "What's happening?", "Interesting...",
-            "I have no idea what that means.", "We got this.", "That looks fun.").random())
-    }
+    // ---- screen awareness and dodging ----
 
     /** What the foreground app looks like; he reacts to a change only some of the time. */
     fun onContext(c: ScreenContext) {
@@ -167,11 +146,11 @@ class BlobBrain(
         if (act == Act.NAP || body.held) return
         ctxCool = 45f
         when (c) {
-            ScreenContext.VIDEO -> { begin(Act.WATCH); face.show(Mood.SURPRISED, 1.5f); say("What's happening?") }
-            ScreenContext.GAME -> { if (body.onFloor || body.pinned) { begin(Act.EXCITED); count = 2 }; say("We got this.") }
+            ScreenContext.VIDEO -> { begin(Act.WATCH); face.show(Mood.SURPRISED, 1.5f) }
+            ScreenContext.GAME -> { if (body.onFloor || body.pinned) { begin(Act.EXCITED); count = 2 } }
             ScreenContext.MUSIC -> begin(Act.DANCE)
-            ScreenContext.STUDY -> { begin(Act.STILL); say("Hmm.") }
-            ScreenContext.BROWSE, ScreenContext.SOCIAL -> { begin(Act.WATCH); say("Interesting...") }
+            ScreenContext.STUDY -> begin(Act.STILL)
+            ScreenContext.BROWSE, ScreenContext.SOCIAL -> begin(Act.WATCH)
             ScreenContext.NONE -> Unit
         }
     }
@@ -211,6 +190,8 @@ class BlobBrain(
         adjustEnergy(act)
         // Floating where the user put him: skip anything that needs a floor or moves him away.
         val free = if (body.pinned) 0f else 1f
+        // Moving on his own (needs no floor) is fine from a floating spot, but not while tucked away.
+        val roam = if (tucked) 0f else 1f
         val e = energy
         val hp = gear.headphones
         val sg = gear.sunglassesOn
@@ -226,7 +207,7 @@ class BlobBrain(
             Act.STILL to 1f / activity,
             Act.HOP to 2f * (0.5f + e) * free * calm,
             Act.EXCITED to 0.8f * e * free * calm * gameBoost,
-            Act.LEVITATE to 1.4f * (0.4f + e) * free * (if (gear.enabled) 1f else 0f),
+            Act.LEVITATE to 1.4f * (0.4f + e) * roam * (if (gear.enabled) 1f else 0f),
             Act.SPIN to 0.7f * (0.5f + e) * calm,
             Act.WIGGLE to 1f,
             Act.NAP to (1.2f - e) * 2.2f * (if (musicNow) 0.3f else 1f),
@@ -234,7 +215,7 @@ class BlobBrain(
             Act.WATCH to 1.2f * (if (hp) 0.3f else 1f) * (if (watching) 2.5f else 1f),
             Act.DANCE to (if (music) 4f else if (screen == ScreenContext.MUSIC) 2f else if (hp) 1.6f else 0.4f) * calm,
             Act.POSE to (if (sg) 1.8f else 0f),
-            Act.FLY to (if (gear.enabled) 0.7f * (0.4f + e) * free * calm else 0f),
+            Act.FLY to (if (gear.enabled) 0.7f * (0.4f + e) * roam * calm else 0f),
             Act.DODGE to 0f
         )
         val weights = base.mapValues { (a, w) -> w * 0.3f.pow(recent.count { it == a }) }
@@ -279,10 +260,9 @@ class BlobBrain(
             }
             Act.EXCITED -> { count = 3 + Random.nextInt(3); dir = 0f; face.show(Mood.EXCITED, 2.5f) }
             Act.LEVITATE -> {
-                val w = bounds.right - bounds.left
-                val h = bounds.bottom - bounds.top
-                body.hover(bounds.left + w * (0.1f + Random.nextFloat() * 0.8f),
-                    bounds.top + h * (0.25f + Random.nextFloat() * 0.45f))
+                wx = bounds.left + (bounds.right - bounds.left) * (0.1f + Random.nextFloat() * 0.8f)
+                wy = pickY()
+                body.hover(wx, wy)
                 actDur = 6f + rnd * 6f
                 face.show(Mood.HAPPY, 1.2f)
             }
@@ -354,7 +334,10 @@ class BlobBrain(
                 count = 1
                 if (Random.nextBoolean()) body.spin() else body.wiggle(1f)
             }
-            if (actT > actDur) { body.endHover(); phase = 1 }
+            if (actT > actDur) {
+                // Landed in the top half: he simply stays floating there.
+                if (inTopHalf(wy)) { body.pin(wx, wy); next() } else { body.endHover(); phase = 1 }
+            }
         } else if (body.onFloor) {
             next()
         }
@@ -385,14 +368,13 @@ class BlobBrain(
                     actT = 0f
                 } else {
                     wx = bounds.left + (bounds.right - bounds.left) * (0.1f + Random.nextFloat() * 0.8f)
-                    wy = bounds.bottom
+                    wy = if (Random.nextFloat() < TOP_CHANCE) bounds.top + (bounds.bottom - bounds.top) * (0.05f + Random.nextFloat() * 0.4f) else bounds.bottom
                     body.hover(wx, wy, 700f * d)
                     phase = 2; actT = 0f
                 }
             }
             2 -> if (distTo(wx, wy) < 20f * d || actT > 4f) {
-                body.endHover()
-                phase = 3
+                if (inTopHalf(wy)) { body.pin(wx, wy); next() } else { body.endHover(); phase = 3 }
             }
             3 -> if (body.onFloor) next()
         }
@@ -404,6 +386,19 @@ class BlobBrain(
         wx = bounds.left + w * (0.05f + Random.nextFloat() * 0.9f)
         wy = bounds.top + h * (0.1f + Random.nextFloat() * 0.65f)
         body.hover(wx, wy, 1000f * d)
+    }
+
+    private fun inTopHalf(y: Float) = y < (bounds.top + bounds.bottom) / 2f
+
+    /** 60% of the time he picks a spot in the top half of the screen. */
+    private fun pickY(): Float {
+        val h = bounds.bottom - bounds.top
+        val f = if (Random.nextFloat() < TOP_CHANCE) 0.05f + Random.nextFloat() * 0.42f else 0.55f + Random.nextFloat() * 0.35f
+        return bounds.top + h * f
+    }
+
+    private companion object {
+        const val TOP_CHANCE = 0.6f
     }
 
     private fun distTo(x: Float, y: Float) = hypot(body.x - x, body.y - y)
