@@ -23,7 +23,6 @@ import android.provider.Settings
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.WindowManager
-import android.widget.Toast
 import com.example.blobbo.blob.BlobDims
 import com.example.blobbo.blob.BlobHost
 import com.example.blobbo.blob.BlobView
@@ -257,23 +256,26 @@ class OverlayService : Service(), BlobHost {
             v.body.x + dims.cx, v.body.y + dims.cy, screenSize(),
             listOf(
                 RadialMenu.Item("browser", "🌐", "Browser"),
-                RadialMenu.Item("sketch", "✏️", "Sketch", enabled = false),
-                RadialMenu.Item("notes", "📝", "Notes", enabled = false),
-                RadialMenu.Item("apps", "⭐", "Apps", enabled = false),
-                RadialMenu.Item("picker", "🎲", "Picker", enabled = false)
+                RadialMenu.Item("sketch", "✏️", "Sketch"),
+                RadialMenu.Item("notes", "📝", "Notes"),
+                RadialMenu.Item("apps", "⭐", "Apps"),
+                RadialMenu.Item("picker", "🎲", "Picker")
             )
         )
     }
 
     private fun openUtility(id: String) {
-        val existing = utilities[id]
-        if (existing != null) { existing.bringUp(); return }
+        utilities[id]?.let { it.bringUp(); return }
+        val shown: () -> Unit = { bringBlobToFront() }
+        val closed: (UtilityWindow) -> Unit = { done -> utilities.values.remove(done) }
+        val size: () -> Point = { screenSize() }
         val w: UtilityWindow = when (id) {
-            "browser" -> BrowserWindow(this, wm, { screenSize() }, { bringBlobToFront() }, { done -> utilities.values.remove(done) })
-            else -> {
-                Toast.makeText(this, "Coming in the next update", Toast.LENGTH_SHORT).show()
-                return
-            }
+            "browser" -> BrowserWindow(this, wm, size, shown, closed)
+            "sketch" -> SketchWindow(this, wm, size, shown, closed)
+            "notes" -> NotesWindow(this, wm, size, shown, closed)
+            "apps" -> FavoritesWindow(this, wm, size, shown, closed)
+            "picker" -> PickerWindow(this, wm, size, shown, closed)
+            else -> return
         }
         utilities[id] = w
         w.show()

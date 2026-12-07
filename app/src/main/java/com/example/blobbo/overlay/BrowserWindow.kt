@@ -30,7 +30,7 @@ class BrowserWindow(
     screen: () -> Point,
     onShown: () -> Unit,
     onClosed: (UtilityWindow) -> Unit
-) : UtilityWindow(context, wm, screen, "Browser", "🌐", onShown, onClosed) {
+) : UtilityWindow(context, wm, screen, "browser", "Browser", "🌐", onShown, onClosed) {
 
     private lateinit var web: WebView
     private lateinit var address: EditText

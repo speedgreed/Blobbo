@@ -88,6 +88,19 @@ object XpTheme {
         setOnClickListener { onClick() }
     }
 
+    /** Wide text button for toolbars. */
+    fun textButton(ctx: Context, label: String, onClick: () -> Unit) = TextView(ctx).apply {
+        text = label
+        textSize = 13f
+        gravity = Gravity.CENTER
+        setTextColor(this@XpTheme.text)
+        setPadding(dp(ctx, 10f), dp(ctx, 5f), dp(ctx, 10f), dp(ctx, 5f))
+        background = gradient(Color.WHITE, faceDark, dp(ctx, 4f).toFloat(), fieldEdge, dp(ctx, 1f))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { marginStart = dp(ctx, 3f) }
+        setOnClickListener { onClick() }
+    }
+
     fun fieldBackground(ctx: Context) = GradientDrawable().apply {
         setColor(Color.WHITE)
         cornerRadius = dp(ctx, 3f).toFloat()

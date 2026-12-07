@@ -19,6 +19,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import android.graphics.LinearGradient
 import android.graphics.Shader
 import com.example.blobbo.ui.XpTheme
@@ -34,6 +35,7 @@ abstract class UtilityWindow(
     protected val context: Context,
     private val wm: WindowManager,
     private val screen: () -> Point,
+    private val id: String,
     private val title: String,
     private val icon: String,
     private val onShown: () -> Unit,
@@ -44,9 +46,24 @@ abstract class UtilityWindow(
     protected open fun onPaused() {}
     protected open fun onResumed() {}
     protected open fun onDestroyContent() {}
+    protected open val startWidthDp = 320f
+    protected open val startHeightDp = 440f
+    /** False when the content paints its own background (e.g. a see-through sketch canvas). */
+    protected open val paintFace = true
+
+    protected fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+    /** The window only becomes focusable after a touch, so the keyboard needs a short delay. */
+    protected fun showKeyboard(v: View) {
+        v.postDelayed({ imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT) }, 180)
+    }
+
+    protected fun hideKeyboard(v: View) {
+        imm.hideSoftInputFromWindow(v.windowToken, 0)
+    }
 
     private val d = context.resources.displayMetrics.density
-    private fun dp(v: Float) = (v * d).toInt()
+    protected fun dp(v: Float) = (v * d).toInt()
     private val imm = context.getSystemService(InputMethodManager::class.java)
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
@@ -89,7 +106,7 @@ abstract class UtilityWindow(
             outlineProvider = ViewOutlineProvider.BACKGROUND
         }
         panel.addView(titleBar(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, TITLE_H))
-        content.setBackgroundColor(XpTheme.face)
+        if (paintFace) content.setBackgroundColor(XpTheme.face)
         panel.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
             setMargins(dp(3f), 0, dp(3f), dp(3f))
         })
@@ -108,10 +125,11 @@ abstract class UtilityWindow(
         root.addView(handle(-1, -1), FrameLayout.LayoutParams(dp(12f), dp(12f), Gravity.TOP or Gravity.START))
         root.addView(handle(1, -1), FrameLayout.LayoutParams(dp(12f), dp(12f), Gravity.TOP or Gravity.END))
 
-        lp.width = min(dp(320f), s.x - dp(24f))
-        lp.height = min(dp(440f), (s.y * 0.6f).toInt())
+        lp.width = min(dp(startWidthDp), s.x - dp(24f))
+        lp.height = min(dp(startHeightDp), (s.y * 0.7f).toInt())
         lp.x = (s.x - lp.width) / 2
         lp.y = max(topInset(), (s.y - lp.height) / 3)
+        loadRect()
         try {
             wm.addView(root, lp)
             attached = true
@@ -131,6 +149,7 @@ abstract class UtilityWindow(
     }
 
     fun close() {
+        saveRect()
         if (attached) try { wm.removeView(root) } catch (e: Exception) { }
         attached = false
         bubble?.let { try { wm.removeView(it) } catch (e: Exception) { } }
@@ -219,6 +238,22 @@ abstract class UtilityWindow(
         if (lp.y - topInset() < t) lp.y = topInset()
         if (s.y - (lp.y + lp.height) < t) lp.y = s.y - lp.height
         update()
+        saveRect()
+    }
+
+    // Each tool remembers where it was and how big.
+    private fun saveRect() {
+        if (maximized || !::root.isInitialized) return
+        context.getSharedPreferences("blobbo_windows", Context.MODE_PRIVATE).edit()
+            .putString(id, "${lp.x},${lp.y},${lp.width},${lp.height}").apply()
+    }
+
+    private fun loadRect() {
+        val v = context.getSharedPreferences("blobbo_windows", Context.MODE_PRIVATE)
+            .getString(id, null)?.split(",")?.mapNotNull { it.toIntOrNull() } ?: return
+        if (v.size != 4) return
+        lp.x = v[0]; lp.y = v[1]; lp.width = v[2]; lp.height = v[3]
+        clamp()
     }
 
     private fun toggleMaximize() {
