@@ -27,6 +27,8 @@ import com.example.blobbo.blob.BlobDims
 import com.example.blobbo.blob.BlobHost
 import com.example.blobbo.blob.BlobView
 import com.example.blobbo.data.Prefs
+import com.example.blobbo.blob.ScreenContext
+import com.example.blobbo.sensors.AwarenessMonitor
 import com.example.blobbo.sensors.GearMonitor
 import com.example.blobbo.sensors.MotionSensor
 
@@ -44,6 +46,8 @@ class OverlayService : Service(), BlobHost {
     private lateinit var prefs: Prefs
     private var sensor: MotionSensor? = null
     private var gearMonitor: GearMonitor? = null
+    private var awareness: AwarenessMonitor? = null
+    private var bubble: BubbleOverlay? = null
     private var view: BlobView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var active = false
@@ -68,6 +72,7 @@ class OverlayService : Service(), BlobHost {
                 val calm = view?.isCalm() == true
                 if (!calm || acc >= 0.031f) {
                     view?.tick(acc.coerceAtMost(0.05f))
+                    followBubble()
                     saveT += acc
                     acc = 0f
                     if (saveT > 3f) { saveT = 0f; savePosition() }
@@ -177,6 +182,8 @@ class OverlayService : Service(), BlobHost {
         view = v
         sensor = MotionSensor(this, v.motion)
         gearMonitor = GearMonitor(this, v.gear)
+        awareness = AwarenessMonitor(this) { c -> view?.onContext(c) }
+        bubble = BubbleOverlay(this, wm)
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -197,6 +204,7 @@ class OverlayService : Service(), BlobHost {
         if (on == active) return
         active = on
         frame.reset()
+        if (!on) bubble?.hide()
         val choreographer = Choreographer.getInstance()
         if (on) choreographer.postFrameCallback(frame) else choreographer.removeFrameCallback(frame)
         syncSensor()
@@ -206,6 +214,9 @@ class OverlayService : Service(), BlobHost {
     private fun syncSensor() {
         sensor?.let { if (active && prefs.motionEnabled()) it.start() else it.stop() }
         gearMonitor?.let { if (active && prefs.accessoriesEnabled()) it.start() else it.stop() }
+        awareness?.let {
+            if (active && prefs.awarenessEnabled() && AwarenessMonitor.hasUsageAccess(this)) it.start() else it.stop()
+        }
     }
 
     private fun applySettings(key: String?) {
@@ -214,6 +225,9 @@ class OverlayService : Service(), BlobHost {
         v.setActivity(prefs.activity())
         v.gear.enabled = prefs.accessoriesEnabled()
         v.tuckEnabled = prefs.tuckEnabled()
+        v.thoughtsEnabled = prefs.thoughtsEnabled()
+        v.dodgeEnabled = prefs.dodgeEnabled()
+        if (!v.thoughtsEnabled) bubble?.hide()
         syncSensor()
         if (key == Prefs.KEY_RESET) v.goHome()
     }
@@ -236,6 +250,18 @@ class OverlayService : Service(), BlobHost {
     }
 
     // ---- BlobHost ----
+
+    override fun showBubble(text: String, seconds: Float) {
+        bubble?.show(text, seconds)
+    }
+
+    private fun followBubble() {
+        val b = bubble ?: return
+        if (!b.showing) return
+        val v = view ?: return
+        val k = v.currentScale
+        b.update(v.body.x + dims.cx, v.body.y + dims.cy, dims.ry * k, screenSize())
+    }
 
     override fun place(x: Float, y: Float) {
         val p = lp ?: return
@@ -290,6 +316,8 @@ class OverlayService : Service(), BlobHost {
             setActive(false)
             sensor?.stop()
             gearMonitor?.stop()
+            awareness?.stop()
+            bubble?.hide()
             try { unregisterReceiver(screenReceiver) } catch (e: Exception) { }
             try { wm.removeView(view) } catch (e: Exception) { }
             view = null

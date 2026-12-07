@@ -4,7 +4,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 
-enum class Mood { NEUTRAL, HAPPY, EXCITED, SURPRISED, SQUISHED, SLEEPY, CONFUSED, DIZZY, SMUG }
+enum class Mood { NEUTRAL, HAPPY, EXCITED, SURPRISED, SQUISHED, SLEEPY, CONFUSED, DIZZY, SMUG, THINK }
 
 class BlobFace {
     /** Resting expression; temporary reactions override it via show(). */

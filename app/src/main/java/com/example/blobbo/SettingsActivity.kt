@@ -14,6 +14,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.Toast
 import com.example.blobbo.data.Prefs
+import com.example.blobbo.sensors.AwarenessMonitor
 import com.example.blobbo.ui.Styles
 
 class SettingsActivity : Activity() {
@@ -21,6 +22,7 @@ class SettingsActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var overlayStatus: android.widget.TextView
     private lateinit var btStatus: android.widget.TextView
+    private lateinit var usageStatus: android.widget.TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +95,55 @@ class SettingsActivity : Activity() {
             })
         }
 
+        column.addView(Styles.label(this, "", 4f))
+        column.addView(Switch(this).apply {
+            text = "Thought bubbles"
+            textSize = 16f
+            setTextColor(Styles.ink)
+            isChecked = prefs.thoughtsEnabled()
+            setOnCheckedChangeListener { _, on -> prefs.setThoughtsEnabled(on) }
+        })
+        column.addView(Styles.label(this, "Now and then he thinks something out loud.", 13f, color = Styles.soft))
+
+        column.addView(Styles.label(this, "", 4f))
+        column.addView(Switch(this).apply {
+            text = "Screen awareness"
+            textSize = 16f
+            setTextColor(Styles.ink)
+            isChecked = prefs.awarenessEnabled()
+            setOnCheckedChangeListener { _, on -> prefs.setAwarenessEnabled(on) }
+        })
+        column.addView(
+            Styles.label(
+                this,
+                "He reacts to the kind of app you have open (video, game, music, reading). " +
+                    "Needs Usage Access. Only the name of the app in front is checked, on your phone. " +
+                    "Nothing is saved or sent. Without it he can only notice music.",
+                13f, color = Styles.soft
+            )
+        )
+        usageStatus = Styles.label(this, "", 13f, color = Styles.soft)
+        column.addView(usageStatus)
+        column.addView(Styles.pill(this, "Open Usage Access") {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        })
+
+        column.addView(Styles.label(this, "", 4f))
+        column.addView(Switch(this).apply {
+            text = "Dodge touches (experimental)"
+            textSize = 16f
+            setTextColor(Styles.ink)
+            isChecked = prefs.dodgeEnabled()
+            setOnCheckedChangeListener { _, on -> prefs.setDodgeEnabled(on) }
+        })
+        column.addView(
+            Styles.label(
+                this,
+                "He scoots away when you tap near him. Only works on some phones, because Android hides touches that land in other apps.",
+                13f, color = Styles.soft
+            )
+        )
+
         column.addView(Styles.label(this, "Shake sensitivity", 16f, bold = true))
         column.addView(slider(prefs.shakeLevel()) { prefs.setShakeLevel(it) })
 
@@ -130,6 +181,8 @@ class SettingsActivity : Activity() {
                 "Allowed. Blobbo can recognise Bluetooth headphones."
             else -> "Not allowed (optional)."
         }
+        usageStatus.text = if (AwarenessMonitor.hasUsageAccess(this)) "Usage Access: allowed."
+        else "Usage Access: not allowed (optional)."
         overlayStatus.text = if (Settings.canDrawOverlays(this)) {
             "Display over other apps: allowed (needed so Blobbo can float above your apps)"
         } else {

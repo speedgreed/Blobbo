@@ -17,7 +17,7 @@ class BlobBrain(
     private val d: Float
 ) {
     private enum class Act {
-        REST, STILL, HOP, EXCITED, LEVITATE, SPIN, WIGGLE, NAP, CONFUSED, WATCH, DANCE, POSE, FLY
+        REST, STILL, HOP, EXCITED, LEVITATE, SPIN, WIGGLE, NAP, CONFUSED, WATCH, DANCE, POSE, FLY, DODGE
     }
 
     private var act = Act.REST
@@ -35,6 +35,16 @@ class BlobBrain(
     private var bounds = RectF()
     private var wasShaking = false
     private val recent = ArrayDeque<Act>()
+
+    /** Shown as a thought bubble by the view; text and seconds. */
+    var onThought: ((String, Float) -> Unit)? = null
+    var screen = ScreenContext.NONE
+        private set
+    private var thoughtT = 40f + Random.nextFloat() * 60f
+    private var ctxCool = 0f
+    private var dodgeCool = 0f
+    private var dodgeDir = 1f
+    private var lastThought = ""
 
     /** Higher = fewer long rests and more movement (from settings). */
     var activity = 1f
@@ -56,6 +66,13 @@ class BlobBrain(
             return
         }
         actT += dt
+        ctxCool -= dt
+        dodgeCool -= dt
+        thoughtT -= dt
+        if (thoughtT <= 0f) {
+            thoughtT = (120f + Random.nextFloat() * 180f) / activity
+            if (calmEnough()) randomThought()
+        }
         when (act) {
             Act.REST -> { lookAround(dt); if (actT > actDur) next() }
             Act.STILL, Act.WIGGLE, Act.WATCH, Act.POSE -> if (actT > actDur) next()
@@ -66,6 +83,7 @@ class BlobBrain(
             Act.NAP -> if (actT > actDur) wake()
             Act.DANCE -> dance(dt)
             Act.FLY -> fly()
+            Act.DODGE -> dodgeStep()
         }
     }
 
@@ -127,6 +145,60 @@ class BlobBrain(
         }
     }
 
+    // ---- thoughts and screen awareness ----
+
+    private fun calmEnough() = act != Act.NAP && act != Act.DODGE && !body.held
+
+    private fun say(text: String, seconds: Float = 3.5f) {
+        if (text == lastThought) return
+        lastThought = text
+        onThought?.invoke(text, seconds)
+    }
+
+    private fun randomThought() {
+        say(listOf("...", "Hmm.", "What's happening?", "Interesting...",
+            "I have no idea what that means.", "We got this.", "That looks fun.").random())
+    }
+
+    /** What the foreground app looks like; he reacts to a change only some of the time. */
+    fun onContext(c: ScreenContext) {
+        screen = c
+        if (c == ScreenContext.NONE || ctxCool > 0f || Random.nextFloat() > 0.6f) return
+        if (act == Act.NAP || body.held) return
+        ctxCool = 45f
+        when (c) {
+            ScreenContext.VIDEO -> { begin(Act.WATCH); face.show(Mood.SURPRISED, 1.5f); say("What's happening?") }
+            ScreenContext.GAME -> { if (body.onFloor || body.pinned) { begin(Act.EXCITED); count = 2 }; say("We got this.") }
+            ScreenContext.MUSIC -> begin(Act.DANCE)
+            ScreenContext.STUDY -> { begin(Act.STILL); say("Hmm.") }
+            ScreenContext.BROWSE, ScreenContext.SOCIAL -> { begin(Act.WATCH); say("Interesting...") }
+            ScreenContext.NONE -> Unit
+        }
+    }
+
+    /** A touch landed nearby in another app: scoot away along the floor (best effort). */
+    fun dodge(touchX: Float, bodyCx: Float) {
+        if (dodgeCool > 0f || body.held || body.pinned || !body.onFloor) return
+        if (act == Act.DODGE || act == Act.FLY || act == Act.NAP) return
+        dodgeCool = 2f
+        dodgeDir = if (touchX < bodyCx) 1f else -1f
+        begin(Act.DODGE)
+    }
+
+    private fun dodgeStep() {
+        when (phase) {
+            0 -> {
+                val dist = (110f + Random.nextFloat() * 90f) * d * dodgeDir
+                wx = (body.x + dist).coerceIn(bounds.left, bounds.right)
+                wy = bounds.bottom
+                body.hover(wx, wy, 1400f * d)
+                phase = 1; actT = 0f
+            }
+            1 -> if (distTo(wx, wy) < 20f * d || actT > 1.5f) { body.endHover(); phase = 2 }
+            2 -> if (body.onFloor) next()
+        }
+    }
+
     fun onDoubleTap() {
         if (body.hovering) { body.wiggle(1f); face.show(Mood.EXCITED, 1f) }
         else if (body.onFloor) { begin(Act.SPIN); face.show(Mood.EXCITED, 1.2f) }
@@ -143,21 +215,27 @@ class BlobBrain(
         val hp = gear.headphones
         val sg = gear.sunglassesOn
         val music = hp && gear.musicPlaying
+        val musicNow = music || screen == ScreenContext.MUSIC
+        val watching = screen == ScreenContext.VIDEO || screen == ScreenContext.GAME ||
+            screen == ScreenContext.BROWSE || screen == ScreenContext.SOCIAL
+        val calm = if (screen == ScreenContext.STUDY) 0.3f else 1f
+        val gameBoost = if (screen == ScreenContext.GAME) 2f else 1f
         // Headphones: more dancing, less attention to surroundings. Sunglasses: more posing.
         val base = mapOf(
             Act.REST to 3f / activity,
             Act.STILL to 1f / activity,
-            Act.HOP to 2f * (0.5f + e) * free,
-            Act.EXCITED to 0.8f * e * free,
+            Act.HOP to 2f * (0.5f + e) * free * calm,
+            Act.EXCITED to 0.8f * e * free * calm * gameBoost,
             Act.LEVITATE to 1.4f * (0.4f + e) * free * (if (gear.enabled) 1f else 0f),
-            Act.SPIN to 0.7f * (0.5f + e),
+            Act.SPIN to 0.7f * (0.5f + e) * calm,
             Act.WIGGLE to 1f,
-            Act.NAP to (1.2f - e) * 2.2f,
+            Act.NAP to (1.2f - e) * 2.2f * (if (musicNow) 0.3f else 1f),
             Act.CONFUSED to 0.6f * (if (hp) 0.3f else if (sg) 0.5f else 1f),
-            Act.WATCH to 1.2f * (if (hp) 0.3f else 1f),
-            Act.DANCE to (if (music) 4f else if (hp) 1.6f else 0.4f),
+            Act.WATCH to 1.2f * (if (hp) 0.3f else 1f) * (if (watching) 2.5f else 1f),
+            Act.DANCE to (if (music) 4f else if (screen == ScreenContext.MUSIC) 2f else if (hp) 1.6f else 0.4f) * calm,
             Act.POSE to (if (sg) 1.8f else 0f),
-            Act.FLY to (if (gear.enabled) 0.7f * (0.4f + e) * free else 0f)
+            Act.FLY to (if (gear.enabled) 0.7f * (0.4f + e) * free * calm else 0f),
+            Act.DODGE to 0f
         )
         val weights = base.mapValues { (a, w) -> w * 0.3f.pow(recent.count { it == a }) }
         var r = Random.nextFloat() * weights.values.sum()
@@ -173,7 +251,7 @@ class BlobBrain(
 
     private fun adjustEnergy(done: Act) {
         energy = when (done) {
-            Act.HOP, Act.EXCITED, Act.SPIN, Act.LEVITATE -> energy - 0.06f
+            Act.HOP, Act.EXCITED, Act.SPIN, Act.LEVITATE, Act.DODGE -> energy - 0.06f
             Act.FLY -> energy - 0.08f
             Act.DANCE -> energy - 0.04f
             Act.REST, Act.STILL, Act.WATCH -> energy + 0.02f
@@ -183,7 +261,11 @@ class BlobBrain(
 
     private fun begin(a: Act) {
         act = a; actT = 0f; phase = 0; count = 0
-        face.base = if (a == Act.NAP) Mood.SLEEPY else Mood.NEUTRAL
+        face.base = when {
+            a == Act.NAP -> Mood.SLEEPY
+            screen == ScreenContext.STUDY && (a == Act.REST || a == Act.STILL) -> Mood.THINK
+            else -> Mood.NEUTRAL
+        }
         body.breath = if (a == Act.NAP) 2.5f else 1f
         body.poseTilt = 0f
         val rnd = Random.nextFloat()
@@ -210,7 +292,8 @@ class BlobBrain(
             Act.CONFUSED -> { actDur = 2.6f; body.wiggle(0.5f); face.show(Mood.CONFUSED, 2.6f) }
             Act.WATCH -> {
                 actDur = 3f + rnd * 2f
-                face.lookAt(Random.nextFloat() * 2f - 1f, (Random.nextFloat() * 2f - 1f) * 0.6f)
+                if (screen == ScreenContext.VIDEO || screen == ScreenContext.GAME) face.lookAt(0f, -0.3f)
+                else face.lookAt(Random.nextFloat() * 2f - 1f, (Random.nextFloat() * 2f - 1f) * 0.6f)
             }
             Act.DANCE -> { actDur = 6f + rnd * 4f; beatT = 0f; beats = 0; face.show(Mood.HAPPY, actDur) }
             Act.POSE -> {
@@ -221,6 +304,7 @@ class BlobBrain(
                 if (Random.nextInt(3) == 0) { body.hop(300f * d, 0f); body.spin() }
             }
             Act.FLY -> { count = 2 + Random.nextInt(3); body.squash(0.15f); face.show(Mood.EXCITED, 2f) }
+            Act.DODGE -> { body.squash(0.15f); face.show(Mood.SURPRISED, 0.8f) }
         }
     }
 
@@ -235,6 +319,7 @@ class BlobBrain(
     private fun lookAround(dt: Float) {
         // With headphones on he is absorbed: eyes stay put, slightly down.
         if (gear.headphones) { face.lookAt(0f, 0.25f); return }
+        if (screen == ScreenContext.STUDY) { face.lookAt(-0.6f, -0.7f); return }
         lookT -= dt
         if (lookT <= 0f) {
             lookT = 0.8f + Random.nextFloat() * 2f

@@ -15,6 +15,8 @@ import kotlin.math.hypot
 interface BlobHost {
     fun place(x: Float, y: Float)
 
+    fun showBubble(text: String, seconds: Float)
+
     /** Allowed range for the window's top-left, already adjusted so the body (not the window) meets the edges. */
     fun bounds(): RectF
 }
@@ -31,7 +33,9 @@ class BlobView(
 
     /** Headphones, sunglasses and jetpack state; written by the gear monitor and the brain. */
     val gear = BlobGear()
-    private val brain = BlobBrain(body, face, gear, dims.d)
+    private val brain = BlobBrain(body, face, gear, dims.d).also { b ->
+        b.onThought = { t, s -> if (thoughtsEnabled && !fullscreen) host.showBubble(t, s) }
+    }
     private val renderer = BlobRenderer(dims)
 
     /** Written by the service's motion sensor; read by the physics each tick. */
@@ -50,6 +54,12 @@ class BlobView(
     private var downBodyY = 0f
     private var downTime = 0L
     private var lastTapTime = 0L
+
+    var thoughtsEnabled = true
+    var dodgeEnabled = false
+    val currentScale: Float get() = scale
+
+    fun onContext(c: ScreenContext) = brain.onContext(c)
 
     // ---- full-screen tucking ----
     /** Settings switch; when off he never hides. */
@@ -162,6 +172,12 @@ class BlobView(
             // Best effort: Android may not deliver touches that land in other apps.
             MotionEvent.ACTION_OUTSIDE -> {
                 gear.onTap()
+                // Newer Android zeroes the position of touches in other apps, so only use real ones.
+                if (dodgeEnabled && !pressing && (e.rawX != 0f || e.rawY != 0f)) {
+                    val bx = body.x + dims.cx
+                    val by = body.y + dims.cy
+                    if (hypot(e.rawX - bx, e.rawY - by) < 110f * dims.d) brain.dodge(e.rawX, bx)
+                }
                 return false
             }
             MotionEvent.ACTION_DOWN -> {

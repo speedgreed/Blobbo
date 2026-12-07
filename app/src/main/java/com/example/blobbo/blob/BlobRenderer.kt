@@ -324,6 +324,12 @@ class BlobRenderer(private val dims: BlobDims) {
                 dot(c, -ex, ey, er, 0.55f); dot(c, ex, ey, er, 0.55f)
                 smirk(c)
             }
+            Mood.THINK -> {
+                dot(c, -ex, ey, er, bl); dot(c, ex, ey, er, bl)
+                path.reset()
+                path.moveTo(-0.1f * r, 0.12f * ry); path.lineTo(0.1f * r, 0.12f * ry)
+                c.drawPath(path, stroke)
+            }
         }
         if (gear.sgAmt > 0.02f) drawSunglasses(c, gear.sgAmt)
         c.restore()
