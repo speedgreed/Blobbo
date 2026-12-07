@@ -37,6 +37,16 @@ class BlobBrain(
     private val recent = ArrayDeque<Act>()
     /** Set while he is tucked into a corner (full screen): he stays put. */
     var tucked = false
+
+    /** True while the double-tap menu is open: he stays exactly where he is, doing nothing. */
+    var hold = false
+        set(v) {
+            field = v
+            if (v) {
+                begin(Act.REST)
+                if (body.hovering && !body.held) body.pin(body.x, body.y)
+            }
+        }
     var screen = ScreenContext.NONE
         private set
     private var ctxCool = 0f
@@ -49,6 +59,7 @@ class BlobBrain(
     fun update(dt: Float, b: RectF) {
         bounds = b
         if (body.held) return
+        if (hold) { actT = 0f; lookAround(dt); return }
 
         val shaking = body.shaking
         if (shaking) face.show(if (body.shakeLevel > 0.6f) Mood.DIZZY else Mood.SURPRISED, 0.4f)
@@ -142,7 +153,7 @@ class BlobBrain(
     /** What the foreground app looks like; he reacts to a change only some of the time. */
     fun onContext(c: ScreenContext) {
         screen = c
-        if (c == ScreenContext.NONE || ctxCool > 0f || Random.nextFloat() > 0.6f) return
+        if (hold || c == ScreenContext.NONE || ctxCool > 0f || Random.nextFloat() > 0.6f) return
         if (act == Act.NAP || body.held) return
         ctxCool = 45f
         when (c) {
@@ -157,7 +168,7 @@ class BlobBrain(
 
     /** A touch landed nearby in another app: scoot away along the floor (best effort). */
     fun dodge(touchX: Float, bodyCx: Float) {
-        if (dodgeCool > 0f || body.held || body.pinned || !body.onFloor) return
+        if (hold || dodgeCool > 0f || body.held || body.pinned || !body.onFloor) return
         if (act == Act.DODGE || act == Act.FLY || act == Act.NAP) return
         dodgeCool = 2f
         dodgeDir = if (touchX < bodyCx) 1f else -1f
@@ -179,6 +190,7 @@ class BlobBrain(
     }
 
     fun onDoubleTap() {
+        if (hold) return
         if (body.hovering) { body.wiggle(1f); face.show(Mood.EXCITED, 1f) }
         else if (body.onFloor) { begin(Act.SPIN); face.show(Mood.EXCITED, 1.2f) }
     }

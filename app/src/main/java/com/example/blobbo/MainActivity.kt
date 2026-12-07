@@ -11,7 +11,9 @@ import android.provider.Settings
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.example.blobbo.data.Prefs
 import com.example.blobbo.overlay.OverlayService
+import com.example.blobbo.sensors.AwarenessMonitor
 import com.example.blobbo.ui.Styles
 
 class MainActivity : Activity() {
@@ -37,16 +39,14 @@ class MainActivity : Activity() {
         root.addView(Styles.pill(this, "Send Blobbo to bed") {
             stopService(Intent(this, OverlayService::class.java))
         })
-        root.addView(Styles.pill(this, "Settings") {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        })
         setContentView(root)
 
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
+        // Notifications (for the "Send to bed" action) and Bluetooth (to recognise headphones).
+        val wanted = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT >= 31) wanted += Manifest.permission.BLUETOOTH_CONNECT
+        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
     }
 
     override fun onResume() {
@@ -66,6 +66,13 @@ class MainActivity : Activity() {
             return
         }
         startForegroundService(Intent(this, OverlayService::class.java))
+        // Screen awareness needs Usage Access; ask once, the first time he wakes up.
+        val prefs = Prefs(this)
+        if (!AwarenessMonitor.hasUsageAccess(this) && !prefs.usageAsked()) {
+            prefs.setUsageAsked()
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            return
+        }
         moveTaskToBack(true)
     }
 }
